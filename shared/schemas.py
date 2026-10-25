@@ -1,0 +1,78 @@
+"""
+FILE: shared/schemas.py
+Định nghĩa cấu trúc gói tin JSON (Pydantic Schemas) trao đổi qua HTTPS REST API và WebSocket.
+"""
+from datetime import datetime
+from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, Field
+
+
+class TimeSlot(BaseModel):
+    """Khung giờ cấm hoặc cho phép trong ngày (Ví dụ: start='21:30', end='06:00')."""
+    start: str = Field(..., description="Giờ bắt đầu định dạng HH:MM")
+    end: str = Field(..., description="Giờ kết thúc định dạng HH:MM")
+
+
+class PolicyPayload(BaseModel):
+    """Cấu trúc chính sách (Policy) đồng bộ từ Server xuống Agent."""
+    version: int = Field(1, description="Số phiên bản của chính sách để Agent kiểm tra cập nhật")
+    weekday_quota_minutes: int = Field(120, ge=0, le=1440, description="Hạn mức ngày thường (phút)")
+    weekend_quota_minutes: int = Field(180, ge=0, le=1440, description="Hạn mức cuối tuần (phút)")
+    bonus_minutes_today: int = Field(0, ge=0, description="Số phút phụ huynh thưởng/duyệt thêm trong ngày")
+    is_emergency_locked: bool = Field(False, description="Trạng thái khóa khẩn cấp từ phụ huynh")
+    blocked_hours: Dict[str, List[TimeSlot]] = Field(
+        default_factory=dict,
+        description="Lịch cấm theo thứ trong tuần (mon, tue, wed, thu, fri, sat, sun)"
+    )
+    app_blacklist: List[str] = Field(
+        default_factory=list,
+        description="Danh sách tên file thực thi bị cấm (ví dụ: ['valorant.exe', 'steam.exe'])"
+    )
+    app_whitelist: List[str] = Field(
+        default_factory=list,
+        description="Danh sách ứng dụng học tập luôn được phép chạy (ví dụ: ['code.exe', 'winword.exe'])"
+    )
+    dns_blacklist: List[str] = Field(
+        default_factory=list,
+        description="Danh sách tên miền bị chặn (ví dụ: ['tiktok.com', 'facebook.com'])"
+    )
+
+
+class AgentEventItem(BaseModel):
+    """Một sự kiện ghi nhận trên máy trẻ (chặn app, chặn web, hoặc thống kê thời gian)."""
+    event_type: str
+    target_name: str = Field(..., description="Tên file .exe hoặc tên miền bị chặn / đang dùng")
+    reason: str = Field(..., description="Lý do chặn hiển thị minh bạch cho trẻ")
+    duration_seconds: int = Field(0, description="Thời lượng sử dụng (nếu là bản ghi thống kê)")
+    occurred_at: datetime
+
+
+class HeartbeatRequest(BaseModel):
+    """Gói tin Agent gửi lên Server mỗi 60 giây qua HTTPS POST /events/heartbeat."""
+    device_id: int
+    current_policy_version: int
+    used_minutes_today: int
+    active_app: Optional[str] = None
+    events_batch: List[AgentEventItem] = Field(default_factory=list)
+
+
+class HeartbeatResponse(BaseModel):
+    """Gói tin Server trả về cho Agent sau mỗi lần Heartbeat."""
+    server_time: datetime
+    policy_updated: bool
+    latest_policy: Optional[PolicyPayload] = None
+
+
+class AccessRequestCreate(BaseModel):
+    """Yêu cầu 'Xin thêm giờ' hoặc 'Xin mở khóa' từ trẻ gửi lên phụ huynh."""
+    request_type: str = Field(..., description="'MORE_TIME' hoặc 'UNLOCK_TARGET'")
+    requested_minutes: int = Field(15, description="Số phút xin thêm (15, 30...)")
+    target_name: Optional[str] = Field(None, description="Tên web/app muốn xin mở")
+    child_reason: str = Field(..., min_length=3, description="Lý do trẻ nhập trên Tray UI")
+
+
+class EmergencyCommandPayload(BaseModel):
+    """Gói tin đẩy qua WebSocket từ Server xuống Agent trong vòng < 2 giây."""
+    command: str = Field(..., description="LOCK_NOW | UNLOCK_NOW | ADD_TIME | RELOAD_POLICY | REQUEST_DECISION")
+    params: Dict[str, Any] = Field(default_factory=dict)
+    issued_at: datetime = Field(default_factory=datetime.utcnow)

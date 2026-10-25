@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+    <h2>Trạng thái thiết bị của trẻ</h2>
+    <p>Thời gian đã dùng hôm nay: <strong>-- / -- phút</strong></p>
+    <!-- TODO [SV4 - Tuần 3]: Gắn nút HTMX gửi lệnh Khóa máy khẩn cấp hoặc Mở khóa qua /commands -->
+    <button class="btn btn-danger">Khóa máy khẩn cấp (WebSocket &lt; 2s)</button>
+</div>
+{% endblock %}

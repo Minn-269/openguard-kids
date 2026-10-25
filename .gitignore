@@ -1,0 +1,22 @@
+# Môi trường ảo & cache Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Cơ sở dữ liệu SQLite cục bộ & log
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# File đóng gói thực thi & build
+build/
+dist/
+*.exe
+*.spec
+
+# Biến môi trường & Khóa riêng tư TLS (chỉ giữ lại .env.example)
+.env
+certs/*.key
+certs/*.pem
