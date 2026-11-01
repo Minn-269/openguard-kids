@@ -34,7 +34,14 @@ def create_parent_jwt(parent_id: int, username: str) -> str:
       2. Dùng `jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)` để ký và trả về chuỗi JWT.
     """
     # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-    raise NotImplementedError("SV1 cần hoàn thiện hàm create_parent_jwt")
+    payload = {
+        "sub": str(parent_id),
+        "username": username,
+        "exp": datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    }
+
+    token = jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
+    return token
 
 
 def decode_parent_jwt(token: str) -> Optional[dict]:
@@ -45,7 +52,11 @@ def decode_parent_jwt(token: str) -> Optional[dict]:
       2. Bắt ngoại lệ `JWTError` nếu token giả mạo hoặc hết hạn và trả về `None`.
     """
     # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-    raise NotImplementedError("SV1 cần hoàn thiện hàm decode_parent_jwt")
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        return payload
+    except JWTError:
+        return None
 
 
 def generate_enrollment_code() -> str:

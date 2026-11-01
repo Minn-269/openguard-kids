@@ -6,6 +6,7 @@ MỤC TIÊU: Các hàm Dependency kiểm tra quyền truy cập của Phụ huyn
 from fastapi import Depends, HTTPException, Header, Cookie, status
 from sqlalchemy.orm import Session
 from core.database import get_db
+from core.security import decode_parent_jwt, verify_password
 from models.parent import Parent
 from models.device import Device
 
@@ -23,7 +24,34 @@ def get_current_parent(
       3. Truy vấn bảng `Parent` theo `parent_id` trong payload; nếu không tồn tại, trả lỗi HTTP 401.
     """
     # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-    raise NotImplementedError("SV1 cần hoàn thiện dependency get_current_parent")
+    credential_error = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or missing authorization token.",
+        headers={"WWW-Authenticate": "Bearer"}
+    )
+
+    token = None
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    elif access_token:
+        token = access_token.removeprefix("Bearer ").strip()
+
+    if not token:
+        raise credential_error
+
+    payload = decode_parent_jwt(token)
+    if payload is None or "sub" not in payload:
+        raise credential_error
+
+    try:
+        parent_id = int(payload["sub"])
+    except (TypeError, ValueError):
+        raise credential_error
+
+    parent = db.get(Parent, parent_id)
+    if parent is None:
+        raise credential_error
+    return parent
 
 
 def get_authenticated_device(
@@ -39,4 +67,13 @@ def get_authenticated_device(
       3. Nếu sai token, trả về HTTP 403 Forbidden. Nếu đúng, trả về đối tượng `device`.
     """
     # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-    raise NotImplementedError("SV1 cần hoàn thiện dependency get_authenticated_device")
+    auth_error = HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Unrecognized device."
+    )
+
+    device = db.get(Device, x_device_id) 
+
+    if not(device.is_enrolled and verify_password(x_agent_token, device.agent_token_hash)):
+        raise auth_error
+    return device
