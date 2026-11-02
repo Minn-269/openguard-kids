@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# FILE: certs/generate_certs.sh
-# PHỤ TRÁCH: Sinh viên 2 (Network Lead) - Tuần 1
-# MỤC TIÊU: Sinh cặp khóa (Private Key) và Chứng chỉ số tự ký (Self-Signed Certificate)
+# PHỤ TRÁCH: Văn Quân - Giai đoạn 1
+# MỤC TIÊU: Sinh cặp khóa bí mật (server.key) và Chứng chỉ số tự ký (server.crt)
 #           hỗ trợ TLS 1.2+ kèm Subject Alternative Name (SAN) cho IP LAN và localhost.
 # ==============================================================================
 
 set -e
 
-echo "[OGK-Certs] Bắt đầu khởi tạo chứng chỉ TLS cho OGK-Server..."
+# Tắt tính năng tự động đổi dấu '/' thành đường dẫn ổ C:/ của Git Bash trên Windows (MINGW64)
+export MSYS_NO_PATHCONV=1
 
-# TODO [SV2 - Tuần 1]: Sử dụng công cụ `openssl` để sinh `server.key` và `server.crt`
-# Yêu cầu cần làm:
-#   1. Tạo khóa RSA 2048-bit hoặc 4096-bit không đặt mật khẩu (để Uvicorn tự khởi động).
-#   2. Tạo chứng chỉ X.509 có thời hạn 365 ngày (-days 365).
-#   3. QUAN TRỌNG (Kiến thức mạng): Trình duyệt và thư viện `httpx`/`websockets` đời mới
-#      bắt buộc kiểm tra trường Subject Alternative Name (SAN). Hãy thêm cờ:
-#      -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:<IP_LAN_MAY_CHU>"
-#
-# Các bước thực hiện:
-#   Bước 1: Xác định địa chỉ IP LAN của máy chạy OGK-Server (hoặc cho phép truyền qua biến $1).
-#   Bước 2: Gọi lệnh `openssl req -x509 -newkey rsa:2048 -nodes -keyout server.key -out server.crt ...`
-#   Bước 3: Kiểm tra lại thông tin chứng chỉ bằng lệnh `openssl x509 -in server.crt -text -noout`.
+LAN_IP=${1:-127.0.0.1}
 
-# --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
+echo "[Thông báo] Đang bắt đầu tạo khóa bí mật (server.key) và chứng chỉ số (server.crt) cho địa chỉ IP: ${LAN_IP}..."
 
-echo "[OGK-Certs] Hoàn tất! Hãy copy file server.crt sang máy Agent để xác thực HTTPS."
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout server.key \
+  -out server.crt \
+  -days 365 \
+  -subj "/C=VN/ST=HCM/L=HCM/O=OpenGuardKids/CN=localhost" \
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:${LAN_IP}"
+
+echo "[Thông báo] Thông tin chứng chỉ vừa khởi tạo:"
+openssl x509 -in server.crt -noout -subject -ext subjectAltName
+
+echo "[Hoàn tất] Đã tạo thành công 2 file certs/server.key và certs/server.crt!"
