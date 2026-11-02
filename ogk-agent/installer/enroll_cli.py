@@ -5,7 +5,14 @@ MỤC TIÊU: Công cụ dòng lệnh chạy 1 lần lúc cài đặt để ghép
 """
 import argparse
 import socket
+import argparse
+import json
+import os
+import socket
+import sys
+import httpx
 
+from service.config import AGENT_CONFIG_FILE
 
 def enroll_device(server_url: str, enrollment_code: str, ca_cert_path: str):
     """
@@ -19,8 +26,43 @@ def enroll_device(server_url: str, enrollment_code: str, ca_cert_path: str):
          của Agent (hoặc vào bảng config trong `local_cache.py`).
     """
     hostname = socket.gethostname()
-    print(f"[Enroll] Đang ghép nối thiết bị '{hostname}' với máy chủ {server_url}...")
-    # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+    clean_url = server_url.rstrip("/")
+    print(f"[Enroll] Đang ghép nối thiết bị '{hostname}' với máy chủ {clean_url}...")
+
+    verify_ssl = ca_cert_path if os.path.exists(ca_cert_path) else False
+
+    try:
+        with httpx.Client(verify=verify_ssl, timeout=10.0) as client:
+            resp = client.post(
+                f"{clean_url}/enroll/verify",
+                json={
+                    "enrollment_code": enrollment_code.strip().upper(),
+                    "device_hostname": hostname,
+                },
+            )
+    except httpx.RequestError as exc:
+        print(f"[Enroll] Lỗi kết nối tới máy chủ: {exc}")
+        sys.exit(1)
+
+    if resp.status_code != 200:
+        print(f"[Enroll] Ghép nối thất bại (HTTP {resp.status_code}): {resp.text}")
+        sys.exit(1)
+
+    data = resp.json()
+    os.makedirs(os.path.dirname(os.path.abspath(AGENT_CONFIG_FILE)), exist_ok=True)
+
+    config_data = {
+        "server_url": clean_url,
+        "device_id": data["device_id"],
+        "agent_token": data["agent_token"],
+        "ca_cert_path": os.path.abspath(ca_cert_path),
+    }
+
+    with open(AGENT_CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(config_data, f, indent=2, ensure_ascii=False)
+
+    print(f"[Enroll] Ghép nối thành công! Device ID = {data['device_id']} (Trẻ: {data.get('child_name', '')})")
+    print(f"[Enroll] Đã lưu cấu hình bảo mật tại: {AGENT_CONFIG_FILE}")
 
 
 if __name__ == "__main__":

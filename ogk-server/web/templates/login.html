@@ -2,6 +2,84 @@
 {% block content %}
 <div class="card">
     <h2>Đăng nhập Phụ huynh</h2>
-    <!-- TODO [SV4 - Tuần 1]: Tạo form đăng nhập gửi POST /auth/login và lưu JWT Cookie -->
+    <form id="loginForm" style="margin-top: 12px;">
+        <div style="margin-bottom: 10px;">
+            <label>Tên đăng nhập</label>
+            <input type="text" id="loginUsername" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        </div>
+        <div style="margin-bottom: 10px;">
+            <label>Mật khẩu</label>
+            <input type="password" id="loginPassword" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        </div>
+        <button type="submit" class="btn btn-primary">Đăng nhập</button>
+    </form>
+    <p id="loginMessage" style="margin-top: 10px; font-size: 14px;"></p>
 </div>
+
+<div class="card">
+    <h2>Đăng ký tài khoản mới</h2>
+    <form id="registerForm" style="margin-top: 12px;">
+        <div style="margin-bottom: 10px;">
+            <label>Họ và tên phụ huynh</label>
+            <input type="text" id="regFullName" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        </div>
+        <div style="margin-bottom: 10px;">
+            <label>Tên đăng nhập</label>
+            <input type="text" id="regUsername" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        </div>
+        <div style="margin-bottom: 10px;">
+            <label>Mật khẩu</label>
+            <input type="password" id="regPassword" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        </div>
+        <button type="submit" class="btn btn-success">Đăng ký tài khoản</button>
+    </form>
+    <p id="regMessage" style="margin-top: 10px; font-size: 14px;"></p>
+</div>
+
+<script>
+document.getElementById("loginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msgEl = document.getElementById("loginMessage");
+    const res = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            username: document.getElementById("loginUsername").value,
+            password: document.getElementById("loginPassword").value
+        })
+    });
+    const data = await res.json();
+    if (res.ok && data.access_token) {
+        localStorage.setItem("access_token", data.access_token);
+        msgEl.style.color = "#16a34a";
+        msgEl.textContent = "Đăng nhập thành công! Đang chuyển hướng...";
+        window.location.href = "/";
+    } else {
+        msgEl.style.color = "#dc2626";
+        msgEl.textContent = data.detail || "Sai tài khoản hoặc mật khẩu.";
+    }
+});
+
+document.getElementById("registerForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const msgEl = document.getElementById("regMessage");
+    const res = await fetch("/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            full_name: document.getElementById("regFullName").value,
+            username: document.getElementById("regUsername").value,
+            password: document.getElementById("regPassword").value
+        })
+    });
+    const data = await res.json();
+    if (res.ok) {
+        msgEl.style.color = "#16a34a";
+        msgEl.textContent = "Đăng ký thành công! Bạn có thể đăng nhập ngay phía trên.";
+    } else {
+        msgEl.style.color = "#dc2626";
+        msgEl.textContent = data.detail || "Đăng ký thất bại.";
+    }
+});
+</script>
 {% endblock %}

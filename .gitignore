@@ -20,3 +20,15 @@ dist/
 .env
 certs/*.key
 certs/*.pem
+
+# Graphify
+graphify-out/
+.agents/
+.gitattributes
+
+# Repomix
+repomix-output.*
+
+# Ghi chú cá nhân
+phan_cong_chi_tiet_giai_doan_1.md
+EOF

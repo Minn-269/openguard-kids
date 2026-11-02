@@ -3,6 +3,24 @@ name = "openguard-kids"
 version = "0.1.0"
 description = "OpenGuard Kids (OGK) - Hệ thống quản lý thời gian sử dụng máy tính và lọc web minh bạch"
 requires-python = ">=3.10"
+dependencies = [
+    "dnslib>=0.9.24",
+    "fastapi>=0.110.0",
+    "httpx>=0.27.0",
+    "jinja2>=3.1.3",
+    "passlib[bcrypt]>=1.7.4",
+    "pillow>=10.3.0",
+    "psutil>=5.9.8",
+    "pydantic>=2.7.0",
+    "pystray>=0.19.5",
+    "python-jose[cryptography]>=3.3.0",
+    "python-multipart>=0.0.9",
+    "pywin32>=306 ; sys_platform == 'win32'",
+    "slowapi>=0.1.9",
+    "sqlalchemy>=2.0.29",
+    "uvicorn[standard]>=0.29.0",
+    "websockets>=12.0",
+]
 
 [tool.ruff]
 line-length = 100
