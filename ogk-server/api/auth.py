@@ -41,14 +41,12 @@ def login_parent(payload: LoginRequest, request: Request, db: Session = Depends(
     audit_entry = AuditLog(
         actor=parent.username,
         action="PARENT_LOGIN",
-        details=f"Phụ huynh '{parent.username}' đăng nhập từ IP {request.client.host if request.client else 'unknown'}",
+        details=f"Phụ huynh '{parent.username}' đăng nhập thành công",
     )
     db.add(audit_entry)
     db.commit()
     
-    response.set_cookie(key="access_token", value=token, httponly=True, samesite="lax")
     return {
         "access_token": token,
         "token_type": "bearer",
-        "username": parent.username,
     }
