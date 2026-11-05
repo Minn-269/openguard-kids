@@ -6,6 +6,7 @@ MỤC TIÊU: Quét tiến trình định kỳ qua `psutil`, đóng các file th�
 """
 from typing import List, Callable
 import psutil
+import os
 
 
 class AppController:
@@ -32,4 +33,50 @@ class AppController:
           4. Bắt các ngoại lệ `psutil.NoSuchProcess` và `psutil.AccessDenied` để vòng lặp không bị crash.
         """
         # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        pass
+        blacklist = {exe.lower().strip() for exe in (blacklist_exes or [])}
+        whitelist = {exe.lower.strip() for exe in (whitelist_exes or [])}
+        current_pid = os.getpid()
+
+        SYSTEM_PROTECTED = {
+          "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+          "services.exe", "lsass.exe", "svchost.exe", "winlogon.exe",
+          "explorer.exe", "dwm.exe", "taskhostw.exe", "sihost.exe",
+          "RuntimeBroker.exe".lower(), "conhost.exe", "cmd.exe",
+          "powershell.exe", "python.exe", "pythonw.exe", "logonui.exe"
+        }
+
+        notified_apps = set()
+
+        for proc in psutil.process_iter(['pid', 'name']):
+            try:
+                pid = proc.info['pid']
+                raw_name = proc.info['name']
+
+                if not raw_name:
+                    continue
+
+                exe_name = raw_name.lower()
+
+                if pid == current_pid or exe_name in SYSTEM_PROTECTED:
+                    continue
+
+                block_reason = None
+                if exe_name in blacklist:
+                    block_reason = "Ứng dụng nằm trong danh sách giới hạn của phụ huynh"
+                elif is_study_hour and whitelist and exe_name not in whitelist:
+                    block_reason = "Đang trong giờ học, chỉ cho phép các ứng dụng học tập"
+
+                if block_reason:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except psutil.TimeoutExpired:
+                        proc.kill()
+
+                    if exe_name not in notified_apps:
+                        notified_apps.add(exe_name)
+                        if self.on_app_blocked:
+                            self.on_app_blocked(raw_name, block_reason)
+
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
