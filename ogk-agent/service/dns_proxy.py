@@ -3,10 +3,14 @@ FILE: ogk-agent/service/dns_proxy.py
 PHỤ TRÁCH: Sinh viên 2 (Network Lead) - Tuần 2
 MỤC TIÊU: Xây dựng máy chủ DNS Proxy cục bộ lắng nghe ở cổng UDP 127.0.0.1:53 để lọc tên miền.
 """
+import logging
 import socket
 import threading
-from typing import List, Callable
+import time
+from typing import List, Callable, Dict, Optional
 from dnslib import DNSRecord, DNSHeader, RR, A, QTYPE
+
+logger = logging.getLogger("OGKDNSProxy")
 
 
 class LocalDNSProxy:
@@ -35,10 +39,26 @@ class LocalDNSProxy:
         self.on_domain_blocked = on_domain_blocked
         self.blocked_domains: List[str] = []
         self._running = False
+        self._last_blocked_time: Dict[str, float] = {}
+        self._cooldown_seconds: float = 15.0
+        self._lock = threading.Lock()
+        self._sock: Optional[socket.socket] = None
 
     def update_blocklist(self, domains: List[str]):
         """Cập nhật danh sách tên miền bị chặn từ Policy mới nhất."""
-        self.blocked_domains = [d.lower().strip().lstrip(".") for d in domains]
+        self.blocked_domains = [
+            d.lower().strip().strip(".") for d in domains if d and d.strip().strip(".")
+        ]
+
+    def _find_matched_blocked_domain(self, qname: str) -> Optional[str]:
+        """Tìm tên miền gốc trong `self.blocked_domains` khớp với `qname`."""
+        domain = qname.strip().lower().rstrip(".")
+        if not domain:
+            return None
+        for blocked in self.blocked_domains:
+            if domain == blocked or domain.endswith("." + blocked):
+                return blocked
+        return None
 
     def _is_domain_blocked(self, qname: str) -> bool:
         """
@@ -49,7 +69,22 @@ class LocalDNSProxy:
             như `'www.facebook.com'`, `'m.facebook.com'` (kiểm tra `domain == blocked` hoặc `domain.endswith('.' + blocked)`).
         """
         # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        return False
+        return self._find_matched_blocked_domain(qname) is not None
+
+    def _should_trigger_callback(self, clean_domain: str) -> bool:
+        """
+        Bộ lọc Cooldown (15 giây) chống spam sự kiện trùng lặp khi trình duyệt gửi
+        nhiều gói tin DNS liên tiếp cho cùng một trang web bị chặn.
+        """
+        matched_root = self._find_matched_blocked_domain(clean_domain)
+        cooldown_key = matched_root or clean_domain.strip().lower().rstrip(".")
+        now = time.monotonic()
+        with self._lock:
+            last_time = self._last_blocked_time.get(cooldown_key)
+            if last_time is not None and (now - last_time) < self._cooldown_seconds:
+                return False
+            self._last_blocked_time[cooldown_key] = now
+            return True
 
     def _handle_dns_Packet(self, data: bytes, client_addr: tuple, sock: socket.socket):
         """
@@ -71,15 +106,87 @@ class LocalDNSProxy:
                + Chuyển tiếp nguyên vẹn `upstream_response` về cho `client_addr` qua `sock.sendto(...)`.
         """
         # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        pass
+        try:
+            request = DNSRecord.parse(data)
+            qname = str(request.q.qname)
+            clean_domain = qname.strip().lower().rstrip(".")
+
+            if self._is_domain_blocked(qname):
+                reply = request.reply()
+                if request.q.qtype == QTYPE.A:
+                    reply.add_answer(
+                        RR(request.q.qname, QTYPE.A, rdata=A("0.0.0.0"), ttl=60)
+                    )
+                sock.sendto(reply.pack(), client_addr)
+
+                if self.on_domain_blocked and self._should_trigger_callback(clean_domain):
+                    self.on_domain_blocked(
+                        clean_domain,
+                        "Trang web bị giới hạn theo chính sách của phụ huynh",
+                    )
+                return
+
+            upstream_servers = [
+                (self.upstream_dns, self.upstream_port),
+            ]
+            if (self.upstream_dns, self.upstream_port) != ("1.1.1.1", 53):
+                upstream_servers.append(("1.1.1.1", 53))
+
+            upstream_response = None
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream_sock:
+                upstream_sock.settimeout(3.0)
+                for up_host, up_port in upstream_servers:
+                    try:
+                        upstream_sock.sendto(data, (up_host, up_port))
+                        upstream_response, _ = upstream_sock.recvfrom(4096)
+                        if upstream_response:
+                            break
+                    except (socket.timeout, OSError):
+                        continue
+
+            if upstream_response:
+                sock.sendto(upstream_response, client_addr)
+        except Exception as e:
+            logger.debug(f"[DNSProxy] Lỗi khi xử lý gói tin DNS từ {client_addr}: {e}")
 
     def start_background(self):
         """Khởi chạy UDP Server lắng nghe tại 127.0.0.1:53 trên một luồng riêng."""
         self._running = True
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.bind((self.listen_host, self.listen_port))
+        self._sock = sock
+        try:
+            sock.bind((self.listen_host, self.listen_port))
+        except (PermissionError, OSError) as e:
+            fallback_port = 5353
+            logger.warning(
+                f"[DNSProxy] Không thể mở cổng {self.listen_port} ({e}). "
+                f"Tự động chuyển sang cổng dự phòng {fallback_port}."
+            )
+            print(
+                f"[DNSProxy] Cảnh báo: Không thể mở cổng {self.listen_port} ({e}). "
+                f"Chuyển sang cổng dự phòng {fallback_port}."
+            )
+            self.listen_port = fallback_port
+            sock.bind((self.listen_host, self.listen_port))
+
         while self._running:
-            data, addr = sock.recvfrom(4096)
+            try:
+                data, addr = sock.recvfrom(4096)
+            except OSError:
+                if not self._running:
+                    break
+                continue
             threading.Thread(
                 target=self._handle_dns_Packet, args=(data, addr, sock), daemon=True
             ).start()
+
+    def stop(self):
+        """Dừng máy chủ UDP DNS Proxy và giải phóng socket."""
+        self._running = False
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+
