@@ -25,4 +25,17 @@ def check_rate_limit(request: Request, max_requests: int = 10, window_seconds: i
       4. Nếu hợp lệ, thêm `now` vào danh sách lịch sử của IP đó.
     """
     # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-    pass
+    client_ip = request.client.host if request and request.client else "unknown"
+    now = time.monotonic()
+    cutoff = now - window_seconds
+
+    history = [ts for ts in _request_history[client_ip] if ts > cutoff]
+    _request_history[client_ip] = history
+
+    if len(history) >= max_requests:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Quá nhiều yêu cầu, vui lòng thử lại sau.",
+        )
+
+    _request_history[client_ip].append(now)

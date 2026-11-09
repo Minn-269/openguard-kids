@@ -72,8 +72,13 @@ def get_authenticated_device(
         detail="Unrecognized device."
     )
 
-    device = db.get(Device, x_device_id) 
+    device = db.get(Device, x_device_id)
 
-    if not(device.is_enrolled and verify_password(x_agent_token, device.agent_token_hash)):
+    if (
+        device is None
+        or not device.is_enrolled
+        or not device.agent_token_hash
+        or not verify_password(x_agent_token, device.agent_token_hash)
+    ):
         raise auth_error
     return device

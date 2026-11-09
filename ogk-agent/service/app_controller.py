@@ -4,9 +4,18 @@ PHỤ TRÁCH: Sinh viên 3 - Tuần 2
 MỤC TIÊU: Quét tiến trình định kỳ qua `psutil`, đóng các file thực thi (.exe) nằm trong danh sách cấm
           và bắn sự kiện sang Tray UI để hiển thị thông báo rõ lý do cho trẻ.
 """
-from typing import List, Callable
+from typing import List, Callable, Optional
 import psutil
 import os
+
+SAFE_SYSTEM_EXES = {
+    "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
+    "services.exe", "lsass.exe", "svchost.exe", "winlogon.exe",
+    "explorer.exe", "dwm.exe", "taskhostw.exe", "sihost.exe",
+    "runtimebroker.exe", "conhost.exe", "fontdrvhost.exe",
+    "spoolsv.exe", "searchindexer.exe", "ctfmon.exe", "logonui.exe",
+    "cmd.exe", "powershell.exe", "python.exe", "pythonw.exe",
+}
 
 
 class AppController:
@@ -33,17 +42,9 @@ class AppController:
           4. Bắt các ngoại lệ `psutil.NoSuchProcess` và `psutil.AccessDenied` để vòng lặp không bị crash.
         """
         # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        blacklist = {exe.lower().strip() for exe in (blacklist_exes or [])}
-        whitelist = {exe.lower.strip() for exe in (whitelist_exes or [])}
+        blacklist = {exe.lower().strip() for exe in (blacklist_exes or []) if exe}
+        whitelist = {exe.lower().strip() for exe in (whitelist_exes or []) if exe}
         current_pid = os.getpid()
-
-        SYSTEM_PROTECTED = {
-          "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
-          "services.exe", "lsass.exe", "svchost.exe", "winlogon.exe",
-          "explorer.exe", "dwm.exe", "taskhostw.exe", "sihost.exe",
-          "RuntimeBroker.exe".lower(), "conhost.exe", "cmd.exe",
-          "powershell.exe", "python.exe", "pythonw.exe", "logonui.exe"
-        }
 
         notified_apps = set()
 
@@ -57,7 +58,7 @@ class AppController:
 
                 exe_name = raw_name.lower()
 
-                if pid == current_pid or exe_name in SYSTEM_PROTECTED:
+                if pid == current_pid or exe_name in SAFE_SYSTEM_EXES:
                     continue
 
                 block_reason = None
@@ -80,3 +81,26 @@ class AppController:
 
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
+
+    def get_active_foreground_app(self) -> Optional[str]:
+        """
+        Lấy tên file .exe của cửa sổ đang active trên màn hình (hoặc tiến trình người dùng đang chạy)
+        để gửi kèm trong gói tin HeartbeatRequest.
+        """
+        if os.name == "nt":
+            try:
+                import ctypes
+                from ctypes import wintypes
+
+                hwnd = ctypes.windll.user32.GetForegroundWindow()
+                if hwnd:
+                    pid = wintypes.DWORD()
+                    ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                    if pid.value > 0:
+                        proc = psutil.Process(pid.value)
+                        name = proc.name()
+                        if name:
+                            return name.lower()
+            except Exception:
+                pass
+        return None

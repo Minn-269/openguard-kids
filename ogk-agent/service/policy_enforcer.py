@@ -5,7 +5,7 @@ MỤC TIÊU: Bộ não trung tâm trên máy trẻ, kết hợp kiểm tra Quota
           trạng thái khóa khẩn cấp và điều phối ScreenTimeCounter + AppController + DNSProxy.
 """
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict, Any, List
 
 
 class PolicyEnforcer:
@@ -16,6 +16,36 @@ class PolicyEnforcer:
         self.dns_proxy = dns_proxy
         self.ipc_server = ipc_server
         self.current_policy: Dict[str, Any] = self.local_cache.load_policy() or {}
+        self._current_date_str: str = datetime.now().strftime("%Y-%m-%d")
+        self.recent_blocked_events: List[Dict[str, Any]] = []
+        self._warned_thresholds: set = set()
+
+        if self.dns_proxy and self.current_policy.get("dns_blacklist"):
+            self.dns_proxy.update_blocklist(self.current_policy.get("dns_blacklist", []))
+
+    def reload_policy(self, new_policy: Dict[str, Any]):
+        """Cập nhật nóng chính sách mới từ Server và đồng bộ xuống LocalCache + DNSProxy."""
+        self.current_policy = new_policy or {}
+        version = self.current_policy.get("version", 1)
+        if self.local_cache:
+            self.local_cache.save_policy(version, self.current_policy)
+        if self.dns_proxy:
+            self.dns_proxy.update_blocklist(self.current_policy.get("dns_blacklist", []))
+
+    def record_violation_event(self, event_type: str, target_name: str, reason: str, duration_seconds: int = 0):
+        """Ghi nhận sự kiện vi phạm vào hàng đợi SQLite và lưu danh sách 20 sự kiện gần nhất cho Tray UI."""
+        event_data = {
+            "event_type": event_type,
+            "target_name": target_name,
+            "reason": reason,
+            "duration_seconds": duration_seconds,
+            "occurred_at": datetime.now().isoformat(),
+        }
+        if self.local_cache:
+            self.local_cache.enqueue_event(event_data)
+        self.recent_blocked_events.append(event_data)
+        if len(self.recent_blocked_events) > 20:
+            self.recent_blocked_events = self.recent_blocked_events[-20:]
 
     def is_within_blocked_schedule(self, now: datetime) -> bool:
         """
@@ -28,7 +58,7 @@ class PolicyEnforcer:
         blocked_hours = self.current_policy.get("blocked_hours") or {}
         if not blocked_hours:
             return False
-        
+
         day_keys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
         today_key = day_keys[now.weekday()]
         slots = blocked_hours.get(today_key, [])
@@ -79,46 +109,57 @@ class PolicyEnforcer:
           3. Nếu còn trong thời gian được phép dùng máy, gọi `self.app_controller.scan_and_enforce(...)`.
         """
         # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+        now = datetime.now()
+        today_str = now.strftime("%Y-%m-%d")
+
+        # Kiểm tra sang ngày mới (00:00) để reset bộ đếm về 0
+        if today_str != self._current_date_str:
+            self._current_date_str = today_str
+            self._warned_thresholds.clear()
+            if hasattr(self.counter, "reset_for_new_day"):
+                self.counter.reset_for_new_day()
+            else:
+                self.counter.used_seconds_today = 0
+
         self.counter.tick()
-        
+        if self.local_cache and hasattr(self.local_cache, "save_daily_usage"):
+            self.local_cache.save_daily_usage(self._current_date_str, self.counter.used_seconds_today)
+
         if not self.counter.is_user_session_active():
             return
-        now = datetime.now()
-        
+
         if self.current_policy.get("is_emergency_locked", False):
             reason = "Thiết bị đã bị khóa khẩn cấp bởi phụ huynh."
             self.counter.lock_workstation(reason)
             return
-        
+
         if self.is_within_blocked_schedule(now):
             reason = "Đang trong khung giờ nghỉ ngơi theo lịch biểu của phụ huynh."
-            self.local_cache.enqueue_event({
-                "event_type": "SCHEDULE_LOCKED",
-                "target_name": "WINDOWS_SESSION",
-                "reason": reason,
-                "duration_seconds": 0,
-                "occurred_at": now.isoformat()
-            })
+            self.record_violation_event(
+                event_type="SCHEDULE_LOCKED",
+                target_name="WINDOWS_SESSION",
+                reason=reason,
+                duration_seconds=0,
+            )
             self.counter.lock_workstation(reason)
             return
-        
+
         if self.get_remaining_minutes_today() <= 0:
             reason = "Đã hết hạn mức thời gian sử dụng máy tính trong ngày hôm nay."
-            self.local_cache.enqueue_event({
-                "event_type": "QUOTA_EXCEEDED",
-                "target_name": "WINDOWS_SESSION",
-                "reason": reason,
-                "duration_seconds": int(self.counter.used_seconds_today),
-                "occurred_at": now.isoformat()
-            })
+            self.record_violation_event(
+                event_type="QUOTA_EXCEEDED",
+                target_name="WINDOWS_SESSION",
+                reason=reason,
+                duration_seconds=int(self.counter.used_seconds_today),
+            )
             self.counter.lock_workstation(reason)
             return
-        
+
         app_blacklist = self.current_policy.get("app_blacklist", [])
         app_whitelist = self.current_policy.get("app_whitelist", [])
         is_study_hour = self.current_policy.get("is_study_hour", False)
         self.app_controller.scan_and_enforce(
             blacklist_exes=app_blacklist,
             whitelist_exes=app_whitelist,
-            is_study_hour=is_study_hour
+            is_study_hour=is_study_hour,
         )
