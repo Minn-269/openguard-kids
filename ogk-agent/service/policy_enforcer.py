@@ -4,8 +4,11 @@ PHỤ TRÁCH: Sinh viên 3 - Tuần 2 & Tuần 3
 MỤC TIÊU: Bộ não trung tâm trên máy trẻ, kết hợp kiểm tra Quota ngày, Lịch biểu tuần (Weekly Schedule),
           trạng thái khóa khẩn cấp và điều phối ScreenTimeCounter + AppController + DNSProxy.
 """
+import logging
 from datetime import datetime
 from typing import Dict, Any, List
+
+logger = logging.getLogger("OGKPolicyEnforcer")
 
 
 class PolicyEnforcer:
@@ -19,6 +22,10 @@ class PolicyEnforcer:
         self._current_date_str: str = datetime.now().strftime("%Y-%m-%d")
         self.recent_blocked_events: List[Dict[str, Any]] = []
         self._warned_thresholds: set = set()
+        self.last_warning_minutes = None
+
+        if self.local_cache and hasattr(self.local_cache, "load_daily_usage") and self.counter.used_seconds_today == 0:
+            self.counter.used_seconds_today = self.local_cache.load_daily_usage(self._current_date_str)
 
         if self.dns_proxy and self.current_policy.get("dns_blacklist"):
             self.dns_proxy.update_blocklist(self.current_policy.get("dns_blacklist", []))
@@ -154,6 +161,13 @@ class PolicyEnforcer:
             )
             self.counter.lock_workstation(reason)
             return
+
+        remaining_minutes = self.get_remaining_minutes_today()
+        for threshold in (15, 5):
+            if 0 < remaining_minutes <= threshold and threshold not in self._warned_thresholds:
+                self._warned_thresholds.add(threshold)
+                self.last_warning_minutes = remaining_minutes
+                logger.warning(f"[CẢNH BÁO] Còn {remaining_minutes} phút sử dụng máy trong hôm nay.")
 
         app_blacklist = self.current_policy.get("app_blacklist", [])
         app_whitelist = self.current_policy.get("app_whitelist", [])

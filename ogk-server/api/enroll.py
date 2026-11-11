@@ -5,9 +5,10 @@ MỤC TIÊU: Ghép nối (Enroll) máy tính của trẻ vào tài khoản phụ
 """
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from api.deps import get_current_parent
 from core.database import get_db
+from core.rate_limit import check_rate_limit
 from core.security import generate_enrollment_code, generate_agent_token, hash_password
 from models.parent import Parent
 from models.device import Device
@@ -72,6 +73,7 @@ def create_enrollment_code_endpoint(
 @router.post("/verify")
 def verify_enrollment_code_endpoint(
     payload: VerifyEnrollRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     """
@@ -82,6 +84,7 @@ def verify_enrollment_code_endpoint(
       3. Đặt `device.is_enrolled = True` và xóa `device.enrollment_code = None` (mã chỉ dùng 1 lần).
       4. Ghi `AuditLog` sự kiện ghép nối thành công và trả về `{"device_id": device.id, "agent_token": raw_token}`.
     """
+    check_rate_limit(request, max_requests=5, window_seconds=60)
     code = payload.enrollment_code.strip().upper()
     device = (
         db.query(Device)
