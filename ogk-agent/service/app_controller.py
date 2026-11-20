@@ -1,12 +1,16 @@
 """
 FILE: ogk-agent/service/app_controller.py
-PHỤ TRÁCH: Sinh viên 3 - Tuần 2
+PHỤ TRÁCH: Quang Minh - Giai đoạn 2 & Giai đoạn 3
 MỤC TIÊU: Quét tiến trình định kỳ qua `psutil`, đóng các file thực thi (.exe) nằm trong danh sách cấm
-          và bắn sự kiện sang Tray UI để hiển thị thông báo rõ lý do cho trẻ.
+          (theo tên tiến trình lẫn theo mã băm SHA-256 chống đổi tên file .exe)
+          và bắn sự kiện sang Tray UI / LocalCache để hiển thị thông báo rõ lý do cho trẻ.
 """
-from typing import List, Callable, Optional
-import psutil
+import hashlib
 import os
+import threading
+from typing import Callable, Dict, List, Optional, Tuple
+
+import psutil
 
 SAFE_SYSTEM_EXES = {
     "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
@@ -17,6 +21,9 @@ SAFE_SYSTEM_EXES = {
     "cmd.exe", "powershell.exe", "python.exe", "pythonw.exe",
 }
 
+_MAX_SHA256_CACHE_SIZE = 1024
+_HASH_CHUNK_SIZE = 65536
+
 
 class AppController:
     def __init__(self, on_app_blocked_callback: Callable[[str, str], None]):
@@ -25,33 +32,87 @@ class AppController:
         để vừa hiển thị popup minh bạch cho trẻ, vừa lưu sự kiện gửi về cho phụ huynh.
         """
         self.on_app_blocked = on_app_blocked_callback
+        # Bộ nhớ đệm mã băm theo cặp (đường dẫn chuẩn hóa, thời gian sửa đổi file)
+        self._sha256_cache: Dict[Tuple[str, float], str] = {}
+        self._cache_lock = threading.Lock()
 
-    def scan_and_enforce(self, blacklist_exes: List[str], whitelist_exes: List[str], is_study_hour: bool = False):
+    def _get_exe_sha256(self, exe_path: str) -> Optional[str]:
         """
-        TODO [SV3 - Tuần 2]: Duyệt danh sách tiến trình đang chạy và chặn ứng dụng vi phạm.
-        Các bước thực hiện:
-          1. Chuẩn hóa danh sách `blacklist_exes` và `whitelist_exes` về chữ thường (`.lower()`).
-          2. Duyệt qua `psutil.process_iter(['pid', 'name'])`.
-          3. Với mỗi tiến trình:
-             - Bỏ qua các tiến trình hệ thống cốt lõi của Windows và chính tiến trình của OGK-Agent.
-             - Nếu tên file `.exe` nằm trong `blacklist_exes`:
-               + Gọi `proc.terminate()` (hoặc `proc.kill()` nếu không đóng sau 1 giây).
-               + Gọi `self.on_app_blocked(exe_name, "Ứng dụng nằm trong danh sách giới hạn của phụ huynh")`.
-             - Mở rộng: Nếu đang trong giờ học (`is_study_hour == True`) và phụ huynh bật chế độ Whitelist,
-               chỉ cho phép các ứng dụng học tập trong `whitelist_exes` hoạt động.
-          4. Bắt các ngoại lệ `psutil.NoSuchProcess` và `psutil.AccessDenied` để vòng lặp không bị crash.
+        Tính mã băm SHA-256 của tệp thực thi `.exe` có kèm cache theo `(exe_path, mtime)`
+        để tránh đọc lại ổ cứng liên tục mỗi chu kỳ quét 2 giây.
         """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        blacklist = {exe.lower().strip() for exe in (blacklist_exes or []) if exe}
-        whitelist = {exe.lower().strip() for exe in (whitelist_exes or []) if exe}
+        if not exe_path:
+            return None
+
+        try:
+            norm_path = os.path.normcase(os.path.abspath(exe_path))
+            mtime = os.path.getmtime(norm_path)
+        except OSError:
+            return None
+
+        cache_key = (norm_path, mtime)
+        with self._cache_lock:
+            cached_digest = self._sha256_cache.get(cache_key)
+            if cached_digest is not None:
+                return cached_digest
+
+        hasher = hashlib.sha256()
+        try:
+            with open(norm_path, "rb") as f:
+                while True:
+                    chunk = f.read(_HASH_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    hasher.update(chunk)
+        except OSError:
+            return None
+
+        digest = hasher.hexdigest().lower()
+
+        with self._cache_lock:
+            stale_keys = [
+                key for key in self._sha256_cache
+                if key[0] == norm_path and key[1] != mtime
+            ]
+            for stale_key in stale_keys:
+                self._sha256_cache.pop(stale_key, None)
+
+            if len(self._sha256_cache) >= _MAX_SHA256_CACHE_SIZE:
+                oldest_key = next(iter(self._sha256_cache))
+                self._sha256_cache.pop(oldest_key, None)
+
+            self._sha256_cache[cache_key] = digest
+
+        return digest
+
+    def scan_and_enforce(
+        self,
+        blacklist_exes: List[str],
+        whitelist_exes: List[str],
+        is_study_hour: bool = False,
+        blacklist_sha256: Optional[List[str]] = None,
+    ):
+        """
+        Duyệt danh sách tiến trình đang chạy và chặn ứng dụng vi phạm:
+          1. Kiểm tra tên tiến trình `.exe` trong `blacklist_exes`.
+          2. Nếu `blacklist_sha256` không rỗng, lấy `proc.exe()` -> tính SHA-256 -> đối chiếu
+             để chặn ngay cả khi trẻ sao chép và đổi tên tệp thực thi (vd: `notepad.exe` -> `game.exe`).
+          3. Nếu đang trong giờ học (`is_study_hour == True`) và có `whitelist_exes`,
+             chỉ cho phép các ứng dụng học tập trong danh sách trắng hoạt động.
+        """
+        blacklist = {exe.lower().strip() for exe in (blacklist_exes or []) if exe and exe.strip()}
+        whitelist = {exe.lower().strip() for exe in (whitelist_exes or []) if exe and exe.strip()}
+        sha256_blacklist = {
+            h.lower().strip() for h in (blacklist_sha256 or []) if h and h.strip()
+        }
         current_pid = os.getpid()
 
         notified_apps = set()
 
-        for proc in psutil.process_iter(['pid', 'name']):
+        for proc in psutil.process_iter(["pid", "name"]):
             try:
-                pid = proc.info['pid']
-                raw_name = proc.info['name']
+                pid = proc.info["pid"]
+                raw_name = proc.info["name"]
 
                 if not raw_name:
                     continue
@@ -64,7 +125,19 @@ class AppController:
                 block_reason = None
                 if exe_name in blacklist:
                     block_reason = "Ứng dụng nằm trong danh sách giới hạn của phụ huynh"
-                elif is_study_hour and whitelist and exe_name not in whitelist:
+                elif sha256_blacklist:
+                    exe_path = None
+                    try:
+                        exe_path = proc.exe()
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                        exe_path = None
+
+                    if exe_path:
+                        exe_hash = self._get_exe_sha256(exe_path)
+                        if exe_hash and exe_hash in sha256_blacklist:
+                            block_reason = "Phát hiện ứng dụng bị giới hạn qua chữ ký tệp thực thi (SHA-256)"
+
+                if block_reason is None and is_study_hour and whitelist and exe_name not in whitelist:
                     block_reason = "Đang trong giờ học, chỉ cho phép các ứng dụng học tập"
 
                 if block_reason:
@@ -72,7 +145,10 @@ class AppController:
                     try:
                         proc.wait(timeout=1.0)
                     except psutil.TimeoutExpired:
-                        proc.kill()
+                        try:
+                            proc.kill()
+                        except psutil.NoSuchProcess:
+                            pass
 
                     if exe_name not in notified_apps:
                         notified_apps.add(exe_name)

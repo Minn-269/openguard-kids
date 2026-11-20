@@ -1,36 +1,102 @@
 """
 FILE: ogk-agent/tray_ui/ipc_client.py
-PHỤ TRÁCH: Sinh viên 4 - Tuần 1
+PHỤ TRÁCH: Quang Minh - Giai đoạn 3
 MỤC TIÊU: Client chạy trong phiên User của trẻ để hỏi trạng thái và gửi yêu cầu "Xin thêm giờ"
-          sang Windows Service qua `127.0.0.1:49152` kèm `Local Token`.
+          sang Windows Service qua TCP `127.0.0.1:49152` kèm `Local Token`.
 """
-import os
 import json
+import os
 import socket
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 
 
 class TrayIPCClient:
-    def __init__(self, token_file_path: str = "./agent_data/ipc_token.txt", host: str = "127.0.0.1", port: int = 49152):
+    def __init__(
+        self,
+        token_file_path: Optional[str] = None,
+        host: str = "127.0.0.1",
+        port: int = 49152,
+        timeout: float = 3.0,
+    ):
+        if token_file_path is None:
+            data_dir = os.getenv("OGK_AGENT_DATA_DIR", "./agent_data")
+            token_file_path = os.path.join(data_dir, "ipc_token.txt")
         self.token_file_path = token_file_path
         self.host = host
-        self.port = port
+        self.port = int(port)
+        self.timeout = float(timeout)
 
     def _read_local_token(self) -> str:
+        """Đọc `Local Token` do OGK-Agent Service sinh ra trong thư mục cấu hình cục bộ."""
         if not os.path.exists(self.token_file_path):
             return ""
-        with open(self.token_file_path, "r", encoding="utf-8") as f:
-            return f.read().strip()
+        try:
+            with open(self.token_file_path, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
 
-    def send_ipc_command(self, action: str, payload: Dict[str, Any] = None) -> Dict[str, Any]:
+    def send_ipc_command(
+        self,
+        action: str,
+        payload: Optional[Dict[str, Any]] = None,
+        token_override: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
-        TODO [SV4 - Tuần 1]: Mở kết nối TCP tới `(self.host, self.port)`, gửi gói tin JSON kèm `token`,
-        và nhận phản hồi JSON từ `LocalIPCServer`.
-        Các bước thực hiện:
-          1. Đọc `token = self._read_local_token()`.
-          2. Tạo `socket.create_connection((self.host, self.port), timeout=2.0)`.
-          3. Gửi chuỗi JSON `{"token": token, "action": action, "payload": payload or {}}`.
-          4. Đọc dữ liệu trả về và `json.loads(...)`.
+        Mở kết nối TCP tới `(self.host, self.port)`, gửi gói tin JSON kèm `token`,
+        và nhận toàn bộ phản hồi JSON từ `LocalIPCServer`.
+        - `token_override`: cho phép truyền token tùy chọn (phục vụ kiểm thử trường hợp token giả).
         """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        return {"ok": False, "remaining_minutes": 0}
+        token = self._read_local_token() if token_override is None else token_override
+        request_obj = {
+            "token": token,
+            "action": action,
+            "payload": payload or {},
+        }
+        raw_request = (json.dumps(request_obj, ensure_ascii=False) + "\n").encode("utf-8")
+
+        try:
+            with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
+                sock.settimeout(self.timeout)
+                sock.sendall(raw_request)
+                try:
+                    sock.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+                chunks = []
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+
+            raw_response = b"".join(chunks).decode("utf-8", errors="replace").strip()
+            if not raw_response:
+                return {
+                    "ok": False,
+                    "error": "Không nhận được dữ liệu phản hồi từ OGK IPC Server.",
+                    "remaining_minutes": 0,
+                }
+
+            parsed = json.loads(raw_response)
+            if not isinstance(parsed, dict):
+                return {
+                    "ok": False,
+                    "error": "Phản hồi IPC không đúng định dạng JSON object.",
+                    "remaining_minutes": 0,
+                }
+            return parsed
+
+        except (ConnectionRefusedError, TimeoutError, socket.timeout, OSError) as exc:
+            return {
+                "ok": False,
+                "error": f"Không thể kết nối OGK Service tại {self.host}:{self.port}: {exc}",
+                "remaining_minutes": 0,
+            }
+        except json.JSONDecodeError:
+            return {
+                "ok": False,
+                "error": "Phản hồi từ OGK IPC Server không phải JSON hợp lệ.",
+                "remaining_minutes": 0,
+            }

@@ -1,45 +1,405 @@
 """
 FILE: ogk-agent/service/ipc_server.py
-PHỤ TRÁCH: Sinh viên 3 - Tuần 1 & Tuần 3
+PHỤ TRÁCH: Quang Minh - Giai đoạn 3
 MỤC TIÊU: Máy chủ giao tiếp nội bộ (IPC) giữa Windows Service (quyền SYSTEM) và Tray UI (quyền User)
-          qua cổng TCP `127.0.0.1:49152` (hoặc Named Pipe) có xác thực bằng `Local Token`.
+          qua cổng TCP `127.0.0.1:49152` có xác thực bằng `Local Token` và theo dõi nhịp tim
+          của Tray UI để đáp ứng yêu cầu Chống lạm dụng (Anti-stalkerware - F5).
 """
+from datetime import datetime
+import hmac
+import json
+import logging
+import os
 import secrets
 import socket
-import json
+import sys
+import threading
+import time
+from typing import Any, Dict, Optional
+
+_AGENT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+_ROOT_DIR = os.path.dirname(_AGENT_DIR)
+for _path in (_AGENT_DIR, _ROOT_DIR):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
 from service.config import LOCAL_TOKEN_FILE
+
+try:
+    from shared import constants as _shared_constants
+except ImportError:
+    _shared_constants = None
+
+logger = logging.getLogger("OGKIPCServer")
+
+_MAX_IPC_MESSAGE_BYTES = 1024 * 1024  # Giới hạn 1 MB chống tràn bộ nhớ trên loopback
+
+
+def _get_warning_thresholds():
+    if _shared_constants is not None and hasattr(_shared_constants, "GRACE_PERIOD_SECONDS"):
+        return list(getattr(_shared_constants, "WARNING_THRESHOLDS_MINUTES", [10, 5, 1]))
+    return [10, 5, 1]
 
 
 class LocalIPCServer:
     """
-    Vì sao cần xác thực `Local Token` trên `127.0.0.1`? (Mục 5 trong Đặc tả)
-      - Bất kỳ phần mềm hoặc script nào chạy trên máy của trẻ cũng có thể kết nối vào `127.0.0.1`.
-      - Do đó, khi khởi động, Service sinh một `Local Token` lưu vào file chỉ đọc được bởi người dùng hợp lệ,
-        và mọi gói tin IPC giữa Tray UI <-> Service đều phải đính kèm token này để chống giả mạo lệnh.
+    Máy chủ TCP cục bộ tại `127.0.0.1:49152` xác thực mọi gói tin bằng `Local Token`
+    lưu trong `./agent_data/ipc_token.txt`.
+    Đồng thời ghi nhận mốc `self.last_tray_ping` mỗi khi Tray UI gửi yêu cầu hợp lệ
+    để phát hiện nếu biểu tượng Tray UI bị ẩn/tắt trái phép (Chống lạm dụng F5).
     """
-    def __init__(self, policy_enforcer, sync_client, host: str = "127.0.0.1", port: int = 49152):
+
+    def __init__(
+        self,
+        policy_enforcer,
+        sync_client,
+        host: str = "127.0.0.1",
+        port: int = 49152,
+        token_file_path: str = LOCAL_TOKEN_FILE,
+        tray_timeout_seconds: float = 60.0,
+        require_tray_ui: bool = False,
+    ):
         self.policy_enforcer = policy_enforcer
         self.sync_client = sync_client
         self.host = host
-        self.port = port
-        self.local_token = self._init_local_token()
+        self.port = int(port)
+        self.token_file_path = token_file_path
+        self.tray_timeout_seconds = float(tray_timeout_seconds)
+        self.require_tray_ui = bool(
+            require_tray_ui or os.getenv("OGK_STRICT_TRAY_HEARTBEAT") == "1"
+        )
+
+        self.last_tray_ping: Optional[float] = None
+        self._started_at: float = time.monotonic()
+        self._running: bool = False
+        self._server_sock: Optional[socket.socket] = None
+        self.local_token: str = self._init_local_token()
 
     def _init_local_token(self) -> str:
+        """Sinh Local Token ngẫu nhiên 192-bit và ghi ra file cấu hình IPC cục bộ."""
         token = secrets.token_hex(24)
-        with open(LOCAL_TOKEN_FILE, "w", encoding="utf-8") as f:
+        token_dir = os.path.dirname(os.path.abspath(self.token_file_path))
+        os.makedirs(token_dir, exist_ok=True)
+        with open(self.token_file_path, "w", encoding="utf-8") as f:
             f.write(token)
         return token
 
+    def is_tray_ui_alive(self, timeout_seconds: Optional[float] = None) -> bool:
+        """
+        Kiểm tra Tray UI còn đang hiển thị và gửi nhịp tim đều đặn hay không (F5 - Chống lạm dụng):
+          - Nếu Tray UI từng kết nối (`last_tray_ping` khác None): trả về False nếu quá `timeout_seconds`
+            (mặc định 60 giây) không nhận được tín hiệu mới.
+          - Nếu Tray UI chưa từng kết nối kể từ lúc Service khởi chạy:
+            + Khi bật `require_tray_ui=True` (chế độ nghiêm ngặt Production): chỉ cho phép
+              trong cửa sổ khởi động `timeout_seconds` đầu tiên, sau đó trả về False.
+            + Khi `require_tray_ui=False` (chế độ debug/kiểm thử GĐ3 khi chưa chạy Tray UI):
+              trả về True để không làm gián đoạn quá trình test Service độc lập.
+        """
+        timeout = self.tray_timeout_seconds if timeout_seconds is None else float(timeout_seconds)
+        now_mono = time.monotonic()
+        if self.last_tray_ping is None:
+            if self.require_tray_ui:
+                return (now_mono - self._started_at) <= timeout
+            return True
+        return (now_mono - self.last_tray_ping) <= timeout
+
+    def _handle_get_status(self) -> Dict[str, Any]:
+        """Xử lý action `GET_STATUS`: trả về số phút còn lại, cảnh báo mốc 10/5/1p, ân hạn và sự kiện chặn."""
+        enforcer = self.policy_enforcer
+        if enforcer is None:
+            return {
+                "ok": True,
+                "remaining_minutes": 0,
+                "used_minutes_today": 0,
+                "policy_version": 0,
+                "is_emergency_locked": False,
+                "is_within_blocked_schedule": False,
+                "in_grace_period": False,
+                "grace_seconds_remaining": 0,
+                "warning_thresholds": _get_warning_thresholds(),
+                "active_warning": None,
+                "recent_blocked_events": [],
+                "latest_blocked_event": None,
+                "tray_ui_alive": self.is_tray_ui_alive(),
+                "enforcement_paused": False,
+            }
+
+        policy = dict(getattr(enforcer, "current_policy", None) or {})
+        remaining_minutes = enforcer.get_remaining_minutes_today()
+        counter = getattr(enforcer, "counter", None)
+        used_minutes_today = int(getattr(counter, "used_seconds_today", 0) // 60)
+        is_blocked_schedule = enforcer.is_within_blocked_schedule(datetime.now())
+        recent_events = list(getattr(enforcer, "recent_blocked_events", []) or [])
+        latest_event = recent_events[-1] if recent_events else None
+
+        return {
+            "ok": True,
+            "remaining_minutes": remaining_minutes,
+            "used_minutes_today": used_minutes_today,
+            "policy_version": int(policy.get("version", 1)),
+            "is_emergency_locked": bool(policy.get("is_emergency_locked", False)),
+            "is_within_blocked_schedule": bool(is_blocked_schedule),
+            "in_grace_period": bool(getattr(enforcer, "in_grace_period", False)),
+            "grace_seconds_remaining": int(getattr(enforcer, "grace_seconds_remaining", 0)),
+            "warning_thresholds": _get_warning_thresholds(),
+            "active_warning": getattr(enforcer, "active_warning", None),
+            "recent_blocked_events": recent_events,
+            "latest_blocked_event": latest_event,
+            "tray_ui_alive": self.is_tray_ui_alive(),
+            "enforcement_paused": bool(getattr(enforcer, "enforcement_paused", False)),
+        }
+
+    def _handle_get_transparency_info(self) -> Dict[str, Any]:
+        """Xử lý action `GET_TRANSPARENCY_INFO`: cung cấp thông tin minh bạch cho Màn hình trẻ em."""
+        enforcer = self.policy_enforcer
+        policy = dict(getattr(enforcer, "current_policy", None) or {}) if enforcer else {}
+        counter = getattr(enforcer, "counter", None) if enforcer else None
+        used_minutes_today = int(getattr(counter, "used_seconds_today", 0) // 60)
+        remaining_minutes = enforcer.get_remaining_minutes_today() if enforcer else 0
+
+        last_sync = getattr(enforcer, "last_server_sync_at", None) if enforcer else None
+        if isinstance(last_sync, datetime):
+            last_sync_str = last_sync.isoformat(timespec="seconds")
+        else:
+            last_sync_str = str(last_sync) if last_sync is not None else None
+
+        server_url = getattr(self.sync_client, "server_url", None) if self.sync_client else None
+        device_id = getattr(self.sync_client, "device_id", None) if self.sync_client else None
+
+        return {
+            "ok": True,
+            "managed_by": {
+                "role": "Phụ huynh (OpenGuard Kids)",
+                "device_id": device_id,
+                "server_url": server_url,
+                "server_connected": self.sync_client is not None,
+                "last_server_sync_at": last_sync_str,
+            },
+            "quota": {
+                "policy_version": int(policy.get("version", 1)),
+                "weekday_quota_minutes": int(policy.get("weekday_quota_minutes", 120)),
+                "weekend_quota_minutes": int(policy.get("weekend_quota_minutes", 180)),
+                "bonus_minutes_today": int(policy.get("bonus_minutes_today", 0)),
+                "used_minutes_today": used_minutes_today,
+                "remaining_minutes": remaining_minutes,
+                "blocked_hours": policy.get("blocked_hours", {}),
+            },
+            "restrictions": {
+                "app_blacklist": list(policy.get("app_blacklist", [])),
+                "app_blacklist_sha256_count": len(policy.get("app_blacklist_sha256", []) or []),
+                "app_whitelist": list(policy.get("app_whitelist", [])),
+                "dns_blacklist": list(policy.get("dns_blacklist", [])),
+                "safe_search_enabled": bool(policy.get("safe_search_enabled", True)),
+            },
+            "privacy_commitment": (
+                "OpenGuard Kids hoạt động hoàn toàn minh bạch: hệ thống chỉ gửi thống kê tổng thời gian "
+                "sử dụng và tên ứng dụng/tên miền bị chặn về cho phụ huynh; KHÔNG chụp lén màn hình, "
+                "KHÔNG ghi phím bấm (keylogger), KHÔNG đọc tin nhắn hay tệp cá nhân."
+            ),
+        }
+
+    def _handle_submit_access_request(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Xử lý action `SUBMIT_ACCESS_REQUEST`: chuyển yêu cầu xin thêm giờ/mở khóa lên OGK-Server."""
+        if not isinstance(payload, dict):
+            return {"ok": False, "error": "Payload yêu cầu không hợp lệ."}
+
+        request_type = str(payload.get("request_type", "MORE_TIME")).strip().upper()
+        if request_type not in ("MORE_TIME", "UNLOCK_TARGET"):
+            return {
+                "ok": False,
+                "error": "request_type phải là 'MORE_TIME' hoặc 'UNLOCK_TARGET'.",
+            }
+
+        child_reason = str(payload.get("child_reason", "")).strip()
+        if len(child_reason) < 3:
+            return {
+                "ok": False,
+                "error": "Vui lòng nhập lý do rõ ràng (tối thiểu 3 ký tự).",
+            }
+
+        try:
+            requested_minutes = int(payload.get("requested_minutes", 15))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "requested_minutes phải là số nguyên."}
+        if requested_minutes < 0 or requested_minutes > 240:
+            return {"ok": False, "error": "requested_minutes nằm ngoài phạm vi hợp lệ (0-240)."}
+
+        target_name = payload.get("target_name")
+        if target_name is not None:
+            target_name = str(target_name).strip() or None
+
+        request_body = {
+            "request_type": request_type,
+            "requested_minutes": requested_minutes,
+            "target_name": target_name,
+            "child_reason": child_reason,
+        }
+
+        if self.sync_client is None:
+            return {
+                "ok": False,
+                "error": "Thiết bị chưa ghép nối với máy chủ phụ huynh (chế độ cục bộ).",
+            }
+
+        # Nếu sync_client có sẵn phương thức chuyên biệt thì ưu tiên gọi
+        if hasattr(self.sync_client, "submit_access_request"):
+            try:
+                result = self.sync_client.submit_access_request(request_body)
+                if isinstance(result, dict):
+                    return result
+                return {"ok": True, "data": result}
+            except Exception as exc:
+                return {"ok": False, "error": f"Không gửi được yêu cầu lên máy chủ: {exc}"}
+
+        # Gửi trực tiếp qua HTTPS POST /commands/{device_id}/request-access
+        try:
+            import httpx
+
+            ca_cert = getattr(self.sync_client, "ca_cert_path", None)
+            verify_ssl = ca_cert if (ca_cert and os.path.exists(ca_cert)) else False
+            url = f"{self.sync_client.server_url}/commands/{self.sync_client.device_id}/request-access"
+            headers = {
+                "X-Device-Id": str(self.sync_client.device_id),
+                "X-Agent-Token": str(self.sync_client.agent_token),
+            }
+            with httpx.Client(verify=verify_ssl, timeout=5.0) as client:
+                resp = client.post(url, json=request_body, headers=headers)
+
+            if 200 <= resp.status_code < 300:
+                try:
+                    server_data = resp.json()
+                except ValueError:
+                    server_data = {"raw": resp.text}
+                return {
+                    "ok": True,
+                    "message": "Đã gửi yêu cầu tới phụ huynh thành công.",
+                    "server_response": server_data,
+                }
+            return {
+                "ok": False,
+                "error": f"Máy chủ từ chối yêu cầu (HTTP {resp.status_code}): {resp.text}",
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "error": f"Không thể kết nối máy chủ phụ huynh lúc này: {exc}",
+            }
+
     def handle_client_request(self, raw_message: str) -> str:
         """
-        TODO [SV3 - Tuần 1 & Tuần 3]: Xử lý yêu cầu JSON từ Tray UI gửi sang.
-        Các loại `action` cần hỗ trợ:
-          1. `"GET_STATUS"`: Trả về số phút còn lại hôm nay, trạng thái khóa, và danh sách sự kiện bị chặn gần nhất.
-          2. `"GET_TRANSPARENCY_INFO"`: Trả về toàn bộ thông tin minh bạch (tên phụ huynh quản lý,
-             quota ngày thường/cuối tuần, danh sách app/web bị giới hạn, cam kết không thu thập dữ liệu riêng tư).
-          3. `"SUBMIT_ACCESS_REQUEST"`: Nhận yêu cầu "Xin thêm giờ / Mở khóa" kèm lý do của trẻ và chuyển cho
-             `self.sync_client` gửi lên OGK-Server.
-        Đừng quên bước đầu tiên: Kiểm tra `request_json.get("token") == self.local_token`!
+        Xử lý chuỗi JSON yêu cầu từ Tray UI gửi sang:
+          1. Kiểm tra định dạng JSON hợp lệ.
+          2. Xác thực `req.get("token") == self.local_token` (trả lỗi `"Invalid IPC Token"` nếu sai).
+          3. Cập nhật mốc `self.last_tray_ping = time.monotonic()` (nhịp tim chống lạm dụng F5).
+          4. Định tuyến tới 3 action: `GET_STATUS`, `GET_TRANSPARENCY_INFO`, `SUBMIT_ACCESS_REQUEST`.
         """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        return json.dumps({"ok": False, "error": "TODO: SV3 cài đặt xử lý IPC request"})
+        try:
+            req = json.loads(raw_message)
+        except (TypeError, json.JSONDecodeError):
+            return json.dumps({"ok": False, "error": "Invalid JSON payload"}, ensure_ascii=False)
+
+        if not isinstance(req, dict):
+            return json.dumps({"ok": False, "error": "Invalid JSON payload"}, ensure_ascii=False)
+
+        provided_token = req.get("token")
+        if not isinstance(provided_token, str) or not hmac.compare_digest(
+            provided_token, self.local_token
+        ):
+            return json.dumps({"ok": False, "error": "Invalid IPC Token"}, ensure_ascii=False)
+
+        # Ghi nhận Tray UI vẫn đang hoạt động công khai
+        self.last_tray_ping = time.monotonic()
+
+        action = req.get("action")
+        payload = req.get("payload") or {}
+
+        if action == "GET_STATUS":
+            result = self._handle_get_status()
+        elif action == "GET_TRANSPARENCY_INFO":
+            result = self._handle_get_transparency_info()
+        elif action == "SUBMIT_ACCESS_REQUEST":
+            result = self._handle_submit_access_request(payload)
+        else:
+            result = {"ok": False, "error": f"Unknown IPC action: {action}"}
+
+        return json.dumps(result, ensure_ascii=False)
+
+    def _handle_connection(self, conn: socket.socket, client_addr: tuple):
+        """Đọc trọn vẹn 1 gói tin JSON trên kết nối TCP, xử lý và gửi trả phản hồi."""
+        try:
+            conn.settimeout(3.0)
+            buffer = bytearray()
+            while len(buffer) < _MAX_IPC_MESSAGE_BYTES:
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    break
+                if not chunk:
+                    break
+                buffer.extend(chunk)
+                if b"\n" in chunk:
+                    break
+                # Hỗ trợ cả client gửi JSON thô không kèm '\n' và không gọi shutdown(SHUT_WR)
+                try:
+                    json.loads(buffer.decode("utf-8"))
+                    break
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    continue
+
+            raw_message = buffer.decode("utf-8", errors="replace").strip()
+            response_str = self.handle_client_request(raw_message)
+            conn.sendall((response_str + "\n").encode("utf-8"))
+        except OSError as exc:
+            logger.debug(f"[IPCServer] Lỗi kết nối từ {client_addr}: {exc}")
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def start_background(self):
+        """Mở TCP Socket lắng nghe tại `127.0.0.1:49152` và xử lý kết nối đa luồng."""
+        server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server_sock.bind((self.host, self.port))
+        server_sock.listen(16)
+        server_sock.settimeout(1.0)
+
+        self._server_sock = server_sock
+        self._running = True
+        self._started_at = time.monotonic()
+        logger.info(f"[IPCServer] Đang lắng nghe TCP IPC tại {self.host}:{self.port}")
+
+        try:
+            while self._running:
+                try:
+                    conn, addr = server_sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    if not self._running:
+                        break
+                    continue
+
+                threading.Thread(
+                    target=self._handle_connection,
+                    args=(conn, addr),
+                    daemon=True,
+                ).start()
+        finally:
+            try:
+                server_sock.close()
+            except OSError:
+                pass
+            if self._server_sock is server_sock:
+                self._server_sock = None
+
+    def stop(self):
+        """Dừng máy chủ IPC và đóng socket lắng nghe."""
+        self._running = False
+        if self._server_sock is not None:
+            try:
+                self._server_sock.close()
+            except OSError:
+                pass
+            self._server_sock = None

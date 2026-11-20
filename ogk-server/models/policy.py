@@ -15,6 +15,8 @@ class Policy(Base):
     is_emergency_locked = Column(Boolean, default=False, nullable=False)
     blocked_hours_json = Column(JSON, default=dict)
     app_blacklist_json = Column(JSON, default=list)
+    app_blacklist_sha256_json = Column(JSON, default=list)
     app_whitelist_json = Column(JSON, default=list)
     dns_blacklist_json = Column(JSON, default=list)
+    safe_search_enabled = Column(Boolean, default=True, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
