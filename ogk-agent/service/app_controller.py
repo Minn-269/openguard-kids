@@ -153,7 +153,7 @@ class AppController:
                     if exe_name not in notified_apps:
                         notified_apps.add(exe_name)
                         if self.on_app_blocked:
-                            self.on_app_blocked(raw_name, block_reason)
+                            self.on_app_blocked(exe_name, block_reason)
 
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue

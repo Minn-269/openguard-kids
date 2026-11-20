@@ -7,6 +7,7 @@ MỤC TIÊU: Bộ não trung tâm trên máy trẻ, kết hợp kiểm tra chữ
           cơ chế hết hạn chính sách (Fail-open sau 7 ngày mất kết nối)
           và điều phối ScreenTimeCounter + AppController + DNSProxy.
 """
+import logging
 from datetime import datetime
 import hashlib
 import hmac

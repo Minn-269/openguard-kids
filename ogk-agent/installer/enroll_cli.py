@@ -4,8 +4,6 @@ PHỤ TRÁCH: Sinh viên 2 & Sinh viên 3 - Tuần 1
 MỤC TIÊU: Công cụ dòng lệnh chạy 1 lần lúc cài đặt để ghép nối máy của trẻ với OGK-Server.
 """
 import argparse
-import socket
-import argparse
 import json
 import os
 import socket
