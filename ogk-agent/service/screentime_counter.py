@@ -1,39 +1,127 @@
 """
 FILE: ogk-agent/service/screentime_counter.py
-PHỤ TRÁCH: Văn Quân - Giai đoạn 2
-MỤC TIÊU: Đếm thời gian sử dụng thực tế bằng đồng hồ đơn điệu (monotonic clock)
+PHỤ TRÁCH: Văn Quân - Giai đoạn 2 & Giai đoạn 3
+MỤC TIÊU: Đếm thời gian sử dụng thực tế bằng đồng hồ đơn điệu (monotonic clock),
+          ngưng tính giờ khi không thao tác chuột/phím quá 5 phút (Idle Detection - F1),
+          phát hiện hành vi chỉnh lùi đồng hồ hệ thống (Clock Tampering - F1),
           và khóa màn hình khi hết hạn mức (Quota) hoặc rơi vào khung giờ cấm.
 """
+import os
+import sys
 import time
 import ctypes
 import logging
 
 import psutil
 
+# Đảm bảo import được `shared.constants` bất kể chạy từ thư mục nào
+_SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
+_ROOT_DIR = os.path.dirname(os.path.dirname(_SERVICE_DIR))
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
+
+try:
+    from shared.constants import IDLE_TIMEOUT_SECONDS
+except ImportError:
+    IDLE_TIMEOUT_SECONDS = 300
+
 logger = logging.getLogger("OGKScreenTime")
 
 
+class _LASTINPUTINFO(ctypes.Structure):
+    """Cấu trúc LASTINPUTINFO của Win32 API dùng cho `user32.GetLastInputInfo`."""
+    _fields_ = [
+        ("cbSize", ctypes.c_uint),
+        ("dwTime", ctypes.c_uint),
+    ]
+
+
 class ScreenTimeCounter:
-    def __init__(self, used_seconds_initial: int = 0, dry_run: bool = False):
+    def __init__(
+        self,
+        used_seconds_initial: int = 0,
+        dry_run: bool = False,
+        idle_timeout_seconds: float = IDLE_TIMEOUT_SECONDS,
+        clock_tamper_threshold_seconds: float = 120.0,
+    ):
         self.used_seconds_today = used_seconds_initial
         # Lưu mốc monotonic để trẻ đổi giờ hệ thống Windows cũng không ăn gian được thời gian
         self._last_tick = time.monotonic()
+        # Lưu độ lệch ban đầu giữa đồng hồ hệ thống (time.time) và đồng hồ phần cứng (time.monotonic)
+        # để phát hiện hành vi chỉnh lùi/chỉnh sai đồng hồ Windows (F1)
+        self._initial_offset: float = time.time() - time.monotonic()
+        self.idle_timeout_seconds: float = float(idle_timeout_seconds)
+        self.clock_tamper_threshold_seconds: float = float(clock_tamper_threshold_seconds)
+        self._clock_tampered_pending: bool = False
+        self.clock_tamper_detected: bool = False
+        self.clock_tamper_count: int = 0
+
         # dry_run=True: chỉ ghi log khi khóa máy (dùng khi chạy script kiểm thử), không khóa màn hình thật
         self.dry_run = dry_run
         # Đếm số lần đã gọi lệnh khóa (phục vụ kiểm thử)
         self.lock_count = 0
         self.last_lock_reason = None
 
+    def get_idle_seconds(self) -> float:
+        """
+        Lấy số giây kể từ lần thao tác chuột hoặc bàn phím cuối cùng của người dùng trên Windows
+        bằng `ctypes.windll.user32.GetLastInputInfo` (F1 - Idle Detection).
+        Nếu không phải Windows hoặc API không khả dụng (VD: chạy trong Session 0), trả về 0.0.
+        """
+        if os.name != "nt":
+            return 0.0
+        try:
+            lii = _LASTINPUTINFO()
+            lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+            if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+                return 0.0
+            tick_count = ctypes.windll.kernel32.GetTickCount()
+            # Xử lý tràn số 32-bit unsigned (GetTickCount quay vòng sau ~49.7 ngày)
+            elapsed_ms = (tick_count - lii.dwTime) & 0xFFFFFFFF
+            return elapsed_ms / 1000.0
+        except (AttributeError, OSError) as e:
+            logger.debug(f"[IDLE] Không thể đọc GetLastInputInfo: {e}")
+            return 0.0
+
+    def _evaluate_clock_offset(self) -> bool:
+        """
+        So sánh độ lệch giữa `time.time()` và `time.monotonic()`.
+        Nếu đồng hồ hệ thống bị chỉnh lệch quá `clock_tamper_threshold_seconds` (mặc định 120s),
+        cập nhật lại `_initial_offset` và đánh dấu cờ `_clock_tampered_pending` để báo về PolicyEnforcer.
+        """
+        current_offset = time.time() - time.monotonic()
+        drift = abs(current_offset - self._initial_offset)
+        if drift > self.clock_tamper_threshold_seconds:
+            self._initial_offset = current_offset
+            self.clock_tamper_detected = True
+            self.clock_tamper_count += 1
+            self._clock_tampered_pending = True
+            logger.warning(
+                f"[SECURITY] Phát hiện đồng hồ hệ thống bị chỉnh lệch {drift:.1f}s "
+                f"(ngưỡng {self.clock_tamper_threshold_seconds:.0f}s)!"
+            )
+            return True
+        return False
+
+    def check_clock_tampering(self) -> bool:
+        """
+        Kiểm tra xem có hành vi chỉnh lùi/chỉnh lệch đồng hồ hệ thống Windows quá 2 phút hay không (F1).
+        Trả về `True` một lần cho mỗi lần phát hiện bất thường (hỗ trợ cả gọi trực tiếp lẫn gọi sau `tick()`).
+        """
+        self._evaluate_clock_offset()
+        if self._clock_tampered_pending:
+            self._clock_tampered_pending = False
+            return True
+        return False
+
     def is_user_session_active(self) -> bool:
         """
-        TODO [SV3 - Tuần 2]: Kiểm tra xem phiên đăng nhập của trẻ có đang hoạt động (active) không.
-        Gợi ý:
-          - Kiểm tra xem màn hình Windows có đang ở trạng thái khóa (`LogonUI.exe` đang chạy)
-            hoặc dùng Windows API `WTSQuerySessionInformation` trong `pywin32` để kiểm tra `WTSActive`.
+        Kiểm tra xem phiên đăng nhập của trẻ có đang hoạt động (active) không:
+          1. Nếu màn hình Windows đang khóa (`LogonUI.exe` đang chạy) -> trả về `False`.
+          2. Nếu người dùng không thao tác chuột/bàn phím quá `idle_timeout_seconds` (300s = 5 phút)
+             -> trả về `False` để không tính giờ oan cho trẻ (F1).
         """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
         # Khi Windows đang ở màn hình khóa / đăng nhập, tiến trình hệ thống LogonUI.exe sẽ xuất hiện
-        # -> không tính giờ oan cho trẻ trong khoảng thời gian này.
         for proc in psutil.process_iter(["name"]):
             try:
                 name = proc.info["name"]
@@ -41,20 +129,19 @@ class ScreenTimeCounter:
                     return False
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
+
+        # Không tính giờ nếu không thao tác chuột/bàn phím quá 5 phút (300 giây)
+        if self.get_idle_seconds() > self.idle_timeout_seconds:
+            return False
+
         return True
 
     def tick(self) -> int:
         """
-        TODO [SV3 - Tuần 2]: Cập nhật số giây sử dụng thực tế dựa trên `time.monotonic()`.
-        Vì sao phải dùng `time.monotonic()` thay vì `time.time()`?
-          - Nếu dùng `time.time()`, trẻ có thể chỉnh lùi đồng hồ Windows để tránh bị tính giờ.
-          - `time.monotonic()` luôn tăng đều kể từ lúc máy bật, bất chấp đồng hồ hệ thống bị đổi.
-        Các bước thực hiện:
-          1. Tính `delta = time.monotonic() - self._last_tick` và cập nhật `self._last_tick`.
-          2. Nếu `self.is_user_session_active()` là True, cộng `delta` vào `self.used_seconds_today`.
-          3. Trả về tổng số phút đã dùng hôm nay (`int(self.used_seconds_today // 60)`).
+        Cập nhật số giây sử dụng thực tế dựa trên `time.monotonic()` và kiểm tra độ lệch đồng hồ.
+        Trả về tổng số phút đã dùng hôm nay (`int(self.used_seconds_today // 60)`).
         """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+        self._evaluate_clock_offset()
         now = time.monotonic()
         delta = now - self._last_tick
         self._last_tick = now
@@ -66,17 +153,13 @@ class ScreenTimeCounter:
         """Gọi khi đồng hồ bước qua 00:00 ngày mới: đưa số giây đã dùng về 0."""
         self.used_seconds_today = 0
         self._last_tick = time.monotonic()
+        self._initial_offset = time.time() - time.monotonic()
         logger.info("[NEW DAY] Đã reset bộ đếm thời gian sử dụng về 0.")
 
     def lock_workstation(self, reason: str):
         """
-        TODO [SV3 - Tuần 2]: Thực hiện khóa màn hình Windows hoặc đăng xuất phiên của trẻ khi hết giờ.
-        Lưu ý kỹ thuật Windows Service:
-          - Trên user session, có thể gọi `ctypes.windll.user32.LockWorkStation()`.
-          - Từ Windows Service (Session 0), sử dụng `win32ts.WTSDisconnectSession(win32ts.WTS_CURRENT_SERVER_HANDLE, session_id, False)`
-            để đưa máy trẻ về màn hình khóa đăng nhập ngay lập tức.
+        Thực hiện khóa màn hình Windows hoặc đăng xuất phiên của trẻ khi hết giờ.
         """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
         self.lock_count += 1
         self.last_lock_reason = reason
         logger.warning(f"[LOCK] Khóa màn hình: {reason}")

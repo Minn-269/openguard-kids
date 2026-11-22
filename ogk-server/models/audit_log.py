@@ -11,4 +11,7 @@ class AuditLog(Base):
     actor = Column(String(64), nullable=False)  # Ví dụ: "Parent:admin" hoặc "Agent:PC-Minh"
     action = Column(String(128), nullable=False)  # Ví dụ: "UPDATE_QUOTA", "APPROVE_MORE_TIME"
     details = Column(String(1024), nullable=False)
+    ip_address = Column(String(64), nullable=True)  # IP nguồn thực hiện thao tác (F4)
+    old_value = Column(String(1024), nullable=True)  # Cấu hình / giá trị trước khi sửa (F4)
+    new_value = Column(String(1024), nullable=True)  # Cấu hình / giá trị sau khi sửa (F4)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)

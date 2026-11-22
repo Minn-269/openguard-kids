@@ -1,4 +1,6 @@
 """
+FILE: shared/constants.py
+PHỤ TRÁCH: Văn Quân - Giai đoạn 3
 Định nghĩa các hằng số dùng chung trong giao thức giao tiếp giữa OGK-Agent và OGK-Server.
 """
 
@@ -18,6 +20,7 @@ EVENT_WEB_BLOCKED = "WEB_BLOCKED"
 EVENT_QUOTA_EXCEEDED = "QUOTA_EXCEEDED"
 EVENT_SCHEDULE_LOCKED = "SCHEDULE_LOCKED"
 EVENT_HEARTBEAT_USAGE = "HEARTBEAT_USAGE"
+EVENT_CLOCK_TAMPERED = "CLOCK_TAMPERED"
 
 # Các loại lệnh khẩn cấp (WebSocket Emergency Commands) từ Server đẩy xuống Agent (< 2s)
 CMD_LOCK_NOW = "LOCK_NOW"
@@ -26,5 +29,19 @@ CMD_ADD_TIME = "ADD_TIME"
 CMD_RELOAD_POLICY = "RELOAD_POLICY"
 CMD_REQUEST_DECISION = "REQUEST_DECISION"
 
-# Các mốc cảnh báo trước khi hết giờ (phút)
-WARNING_THRESHOLDS_MINUTES = [15, 5]
+# Các mốc cảnh báo trước khi hết giờ (phút) theo yêu cầu F1 (Trang 6 PDF)
+WARNING_THRESHOLDS_MINUTES = [10, 5, 1]
+
+# Thời gian ân hạn trước khi khóa màn hình để trẻ kịp lưu bài tập (giây) — F1
+GRACE_PERIOD_SECONDS = 60
+
+# Thời gian không thao tác chuột/bàn phím tối đa trước khi ngưng tính giờ (giây = 5 phút) — F1
+IDLE_TIMEOUT_SECONDS = 300
+
+# Danh sách tên miền miễn chặn vĩnh viễn theo nguyên tắc NT6 (An toàn có ưu tiên tuyệt đối)
+PERMANENT_ALLOWLIST_DOMAINS = [
+    "tongdai111.vn",
+    "baovetreem.gov.vn",
+    "moet.gov.vn",
+    "hcmus.edu.vn",
+]
