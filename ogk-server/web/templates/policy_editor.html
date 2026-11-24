@@ -1,11 +1,586 @@
 {% extends "base.html" %}
 {% block content %}
+<div id="statusBanner" class="status-banner" role="alert"></div>
+
+<!-- Chọn thiết bị & hiển thị phiên bản chính sách -->
 <div class="card">
-    <h2>Thiết lập Chính sách (Policy)</h2>
-    <!-- TODO [SV4 - Tuần 2]: Tạo form chỉnh sửa:
-         1. Hạn mức thời gian ngày thường & cuối tuần (Daily Quota).
-         2. Khung giờ cấm trong tuần (Weekly Schedule).
-         3. Danh sách đen/trắng file thực thi (.exe).
-         4. Danh sách tên miền bị chặn (DNS Filtering). -->
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+        <h2 style="margin-bottom: 0;">⚙️ Thiết lập Chính sách (Policy)</h2>
+        <span id="policyVersionBadge" class="badge badge-version">Chưa tải</span>
+    </div>
+    <p class="section-desc">
+        Mọi thay đổi sau khi lưu sẽ được ký toàn vẹn <strong>HMAC-SHA256</strong> và đẩy xuống máy trẻ trong vòng &lt; 5 giây qua WebSocket.
+    </p>
+
+    <div class="device-bar">
+        {% if devices is defined and devices %}
+        <select id="deviceIdInput" class="form-select" aria-label="Chọn thiết bị của trẻ">
+            {% for dev in devices %}
+            <option value="{{ dev.id }}">
+                #{{ dev.id }} — {{ dev.child_name }} ({{ dev.device_name }})
+            </option>
+            {% endfor %}
+        </select>
+        {% else %}
+        <input
+            type="number"
+            id="deviceIdInput"
+            class="form-input"
+            min="1"
+            value="1"
+            placeholder="Nhập ID thiết bị (VD: 1)"
+            aria-label="ID thiết bị"
+        >
+        {% endif %}
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadPolicy()">
+            🔄 Tải chính sách
+        </button>
+    </div>
 </div>
+
+<form id="policyForm">
+    <!-- 1. Hạn mức thời gian ngày thường & cuối tuần -->
+    <div class="card">
+        <h3>⏱️ 1. Hạn mức thời gian (Daily Quota)</h3>
+        <div class="form-row">
+            <div class="form-group">
+                <label class="form-label" for="weekdayQuota">Ngày thường (Thứ 2 – Thứ 6, phút)</label>
+                <input type="number" id="weekdayQuota" class="form-input" min="0" max="1440" value="120" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="weekendQuota">Cuối tuần (Thứ 7 – CN, phút)</label>
+                <input type="number" id="weekendQuota" class="form-input" min="0" max="1440" value="180" required>
+            </div>
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="bonusMinutes">Phút thưởng hôm nay (Bonus)</label>
+            <input type="number" id="bonusMinutes" class="form-input" min="0" max="720" value="0">
+            <div class="form-hint">Cảnh báo tự động trước 10, 5, 1 phút kèm 60 giây ân hạn để trẻ lưu bài.</div>
+        </div>
+    </div>
+
+    <!-- 2. Lưới lịch cấm theo tuần 7x48 (độ phân giải 30 phút — F1) -->
+    <div class="card">
+        <h3>🗓️ 2. Khung giờ cấm theo tuần (Ma trận 7×48 — mỗi ô 30 phút)</h3>
+        <p class="section-desc">
+            Chạm hoặc kéo ngang qua các ô để đánh dấu khung giờ <strong>cấm sử dụng máy</strong> (vuốt ngang bảng nếu đang xem trên điện thoại).
+        </p>
+
+        <div class="schedule-presets">
+            <button type="button" class="btn btn-outline btn-sm" onclick="applyBedtimePreset()">
+                🌙 Giờ ngủ (21:30 – 06:00)
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="applyNapPreset()">
+                ☀️ Nghỉ trưa (12:00 – 13:30)
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="clearScheduleGrid()">
+                🧹 Xóa hết lịch cấm
+            </button>
+        </div>
+
+        <div class="schedule-legend">
+            <span><span class="legend-box allowed"></span>Được phép dùng</span>
+            <span><span class="legend-box blocked"></span>Khung giờ cấm</span>
+        </div>
+
+        <div class="schedule-wrapper">
+            <table class="schedule-table" id="scheduleGridTable" aria-label="Ma trận lịch cấm 7 ngày 48 khung 30 phút">
+                <thead>
+                    <tr id="scheduleHeaderRow">
+                        <th class="day-col">Thứ</th>
+                    </tr>
+                </thead>
+                <tbody id="scheduleGridBody"></tbody>
+            </table>
+        </div>
+        <div id="scheduleSummary" class="schedule-summary">Chưa có khung giờ cấm nào.</div>
+    </div>
+
+    <!-- 3. Kiểm soát ứng dụng (.exe & mã băm SHA-256 — F2) -->
+    <div class="card">
+        <h3>🎮 3. Kiểm soát Ứng dụng (.exe &amp; SHA-256)</h3>
+        <div class="form-group">
+            <label class="form-label" for="appBlacklist">Danh sách ứng dụng bị chặn (tên file .exe)</label>
+            <textarea
+                id="appBlacklist"
+                class="form-textarea"
+                placeholder="Mỗi dòng 1 file .exe, ví dụ:&#10;valorant.exe&#10;steam.exe&#10;notepad.exe"
+            ></textarea>
+        </div>
+        <div class="form-group">
+            <label class="form-label" for="appBlacklistSha256">Danh sách mã băm SHA-256 của tệp thực thi bị chặn (chống đổi tên file)</label>
+            <textarea
+                id="appBlacklistSha256"
+                class="form-textarea"
+                placeholder="Mỗi dòng 1 chuỗi SHA-256 gồm 64 ký tự hex (tùy chọn)..."
+            ></textarea>
+            <div class="form-hint">Dù trẻ đổi tên <code>notepad.exe</code> thành <code>game.exe</code>, Agent vẫn nhận diện đúng qua mã băm SHA-256.</div>
+        </div>
+        <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="appWhitelist">Ứng dụng học tập luôn được phép (Whitelist)</label>
+            <textarea
+                id="appWhitelist"
+                class="form-textarea"
+                style="min-height: 64px;"
+                placeholder="Ví dụ:&#10;code.exe&#10;winword.exe"
+            ></textarea>
+        </div>
+    </div>
+
+    <!-- 4. Lọc Website (DNS Proxy), SafeSearch & 6 Nhóm phân loại -->
+    <div class="card">
+        <h3>🌐 4. Lọc Website (DNS Proxy) &amp; SafeSearch</h3>
+
+        <div class="toggle-row">
+            <div>
+                <div style="font-size: 14px; font-weight: 600;">Cưỡng chế SafeSearch (Google &amp; Bing)</div>
+                <div style="font-size: 12px; color: #64748b;">
+                    Ánh xạ DNS về <code>forcesafesearch.google.com</code> (216.239.38.120) &amp; <code>strict.bing.com</code>
+                </div>
+            </div>
+            <label class="toggle-switch" aria-label="Bật tắt SafeSearch">
+                <input type="checkbox" id="safeSearchEnabled" checked>
+                <span class="toggle-slider"></span>
+            </label>
+        </div>
+
+        <div class="nt6-notice">
+            🛡️ <strong>Nguyên tắc an toàn NT6:</strong> Các trang trường học (<code>.edu.vn</code>), cơ quan nhà nước (<code>.gov.vn</code>) và Tổng đài bảo vệ trẻ em 111 (<code>tongdai111.vn</code>) <strong>luôn được miễn chặn vĩnh viễn</strong>.
+        </div>
+
+        <div class="form-group">
+            <label class="form-label">Chọn nhanh theo 6 nhóm phân loại (F2 — bấm để thêm/gỡ nhanh vào danh sách chặn):</label>
+            <div id="categoryChips" class="category-chips"></div>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" for="dnsBlacklist">Danh sách tên miền bị chặn (DNS Blacklist)</label>
+            <textarea
+                id="dnsBlacklist"
+                class="form-textarea"
+                style="min-height: 110px;"
+                placeholder="Mỗi dòng 1 tên miền (tự động chặn cả tên miền con), ví dụ:&#10;tiktok.com&#10;facebook.com"
+            ></textarea>
+        </div>
+    </div>
+
+    <div class="save-actions">
+        <button type="submit" id="savePolicyBtn" class="btn btn-primary">
+            💾 Lưu Chính sách &amp; Đồng bộ xuống máy trẻ
+        </button>
+    </div>
+</form>
+
+<script>
+const DAYS = [
+    { key: "mon", label: "T2" },
+    { key: "tue", label: "T3" },
+    { key: "wed", label: "T4" },
+    { key: "thu", label: "T5" },
+    { key: "fri", label: "T6" },
+    { key: "sat", label: "T7" },
+    { key: "sun", label: "CN" },
+];
+
+// 6 nhóm tên miền chuẩn đề bài (đồng bộ từ shared/domain_categories_200.json)
+const DOMAIN_CATEGORIES = [
+    {
+        id: "mang_xa_hoi",
+        label: "📱 Mạng xã hội",
+        domains: ["facebook.com", "fb.com", "messenger.com", "instagram.com", "tiktok.com", "threads.net", "twitter.com", "x.com", "reddit.com", "discord.com"],
+    },
+    {
+        id: "tro_choi",
+        label: "🎮 Trò chơi",
+        domains: ["roblox.com", "minecraft.net", "steampowered.com", "epicgames.com", "playvalorant.com", "leagueoflegends.com", "garena.vn", "poki.com", "y8.com"],
+    },
+    {
+        id: "giai_tri",
+        label: "🎬 Giải trí",
+        domains: ["youtube.com", "youtu.be", "netflix.com", "twitch.tv", "bilibili.tv", "dailymotion.com", "vimeo.com"],
+    },
+    {
+        id: "khong_phu_hop_mo_phong",
+        label: "🚫 Không phù hợp (mô phỏng)",
+        domains: ["adult-test-sim-01.example.com", "adult-test-sim-02.example.com", "gambling-test-sim-01.example.com", "violence-test-sim-01.example.com", "malware-test-sim-01.example.com", "phishing-test-sim-01.example.com"],
+    },
+    {
+        id: "doh_endpoints",
+        label: "🔒 Điểm cuối DoH",
+        domains: ["dns.google", "dns.google.com", "cloudflare-dns.com", "mozilla.cloudflare-dns.com", "dns.quad9.net", "dns.adguard-dns.com", "doh.opendns.com"],
+    },
+    {
+        id: "giao_duc",
+        label: "📚 Giáo dục (mở mặc định)",
+        domains: ["khanacademy.org", "wikipedia.org", "duolingo.com", "scratch.mit.edu", "olm.vn"],
+    },
+];
+
+// Ma trận trạng thái 7 x 48 (true = bị cấm, false = được phép)
+const scheduleMatrix = {};
+DAYS.forEach((d) => { scheduleMatrix[d.key] = Array(48).fill(false); });
+
+let isDragging = false;
+let dragTargetValue = true;
+let lastLoadedEmergencyLocked = false;
+
+function getAuthHeaders(includeJson = false) {
+    const headers = {};
+    if (includeJson) headers["Content-Type"] = "application/json";
+    const token = localStorage.getItem("access_token");
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+}
+
+function showBanner(type, message) {
+    const el = document.getElementById("statusBanner");
+    el.className = `status-banner show ${type}`;
+    el.textContent = message;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function slotIndexToHHMM(index) {
+    if (index >= 48) return "23:59";
+    const totalMinutes = index * 30;
+    const hh = String(Math.floor(totalMinutes / 60)).padStart(2, "0");
+    const mm = String(totalMinutes % 60).padStart(2, "0");
+    return `${hh}:${mm}`;
+}
+
+function hhmmToSlotIndex(hhmm, isEnd = false) {
+    if (!hhmm || typeof hhmm !== "string") return 0;
+    const parts = hhmm.trim().split(":");
+    if (parts.length < 2) return 0;
+    const h = parseInt(parts[0], 10);
+    const m = parseInt(parts[1], 10);
+    if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+    const totalMinutes = h * 60 + m;
+    if (isEnd && totalMinutes >= 23 * 60 + 59) return 48;
+    return Math.max(0, Math.min(48, isEnd ? Math.ceil(totalMinutes / 30) : Math.floor(totalMinutes / 30)));
+}
+
+function buildScheduleGrid() {
+    const headerRow = document.getElementById("scheduleHeaderRow");
+    headerRow.innerHTML = '<th class="day-col">Thứ</th>';
+    for (let h = 0; h < 24; h++) {
+        const th = document.createElement("th");
+        th.colSpan = 2;
+        th.className = "hour-header";
+        th.textContent = `${String(h).padStart(2, "0")}h`;
+        headerRow.appendChild(th);
+    }
+
+    const tbody = document.getElementById("scheduleGridBody");
+    tbody.innerHTML = "";
+    DAYS.forEach((day) => {
+        const tr = document.createElement("tr");
+        const dayTh = document.createElement("th");
+        dayTh.className = "day-col";
+        dayTh.textContent = day.label;
+        tr.appendChild(dayTh);
+
+        for (let slot = 0; slot < 48; slot++) {
+            const td = document.createElement("td");
+            td.className = "slot-cell";
+            td.dataset.day = day.key;
+            td.dataset.slot = String(slot);
+            td.title = `${day.label} ${slotIndexToHHMM(slot)} – ${slotIndexToHHMM(slot + 1)}`;
+
+            td.addEventListener("mousedown", (e) => {
+                e.preventDefault();
+                isDragging = true;
+                dragTargetValue = !scheduleMatrix[day.key][slot];
+                setSlotCell(day.key, slot, dragTargetValue);
+            });
+            td.addEventListener("mouseenter", () => {
+                if (isDragging) {
+                    setSlotCell(day.key, slot, dragTargetValue);
+                }
+            });
+            td.addEventListener("touchstart", (e) => {
+                e.preventDefault();
+                const nextVal = !scheduleMatrix[day.key][slot];
+                setSlotCell(day.key, slot, nextVal);
+            }, { passive: false });
+
+            tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+    });
+
+    document.addEventListener("mouseup", () => { isDragging = false; });
+}
+
+function setSlotCell(dayKey, slotIndex, blocked) {
+    scheduleMatrix[dayKey][slotIndex] = blocked;
+    const cell = document.querySelector(`.slot-cell[data-day="${dayKey}"][data-slot="${slotIndex}"]`);
+    if (cell) {
+        cell.classList.toggle("blocked", blocked);
+    }
+    renderScheduleSummary();
+}
+
+function renderAllScheduleCells() {
+    DAYS.forEach((day) => {
+        for (let slot = 0; slot < 48; slot++) {
+            const cell = document.querySelector(`.slot-cell[data-day="${day.key}"][data-slot="${slot}"]`);
+            if (cell) {
+                cell.classList.toggle("blocked", scheduleMatrix[day.key][slot]);
+            }
+        }
+    });
+    renderScheduleSummary();
+}
+
+function matrixToBlockedHours() {
+    const result = {};
+    DAYS.forEach((day) => {
+        const arr = scheduleMatrix[day.key];
+        const slots = [];
+        let startIdx = null;
+        for (let i = 0; i <= 48; i++) {
+            const val = i < 48 ? arr[i] : false;
+            if (val && startIdx === null) {
+                startIdx = i;
+            } else if (!val && startIdx !== null) {
+                slots.push({
+                    start: slotIndexToHHMM(startIdx),
+                    end: slotIndexToHHMM(i),
+                });
+                startIdx = null;
+            }
+        }
+        if (slots.length > 0) {
+            result[day.key] = slots;
+        }
+    });
+    return result;
+}
+
+function loadBlockedHoursIntoMatrix(blockedHours) {
+    DAYS.forEach((d) => { scheduleMatrix[d.key].fill(false); });
+    if (!blockedHours || typeof blockedHours !== "object") {
+        renderAllScheduleCells();
+        return;
+    }
+
+    DAYS.forEach((day) => {
+        const slots = blockedHours[day.key] || [];
+        slots.forEach((slot) => {
+            if (!slot || !slot.start || !slot.end) return;
+            const startIdx = hhmmToSlotIndex(slot.start, false);
+            const endIdx = hhmmToSlotIndex(slot.end, true);
+            if (slot.start <= slot.end) {
+                for (let i = startIdx; i < endIdx && i < 48; i++) {
+                    scheduleMatrix[day.key][i] = true;
+                }
+            } else {
+                // Khung giờ vắt qua nửa đêm (VD: 21:30 -> 06:00)
+                for (let i = startIdx; i < 48; i++) {
+                    scheduleMatrix[day.key][i] = true;
+                }
+                for (let i = 0; i < endIdx && i < 48; i++) {
+                    scheduleMatrix[day.key][i] = true;
+                }
+            }
+        });
+    });
+    renderAllScheduleCells();
+}
+
+function renderScheduleSummary() {
+    const bh = matrixToBlockedHours();
+    const parts = [];
+    DAYS.forEach((d) => {
+        if (bh[d.key] && bh[d.key].length) {
+            const txt = bh[d.key].map((s) => `${s.start}–${s.end}`).join(", ");
+            parts.push(`${d.label}: ${txt}`);
+        }
+    });
+    const el = document.getElementById("scheduleSummary");
+    el.textContent = parts.length ? `Khung giờ cấm đã chọn — ${parts.join(" | ")}` : "Chưa có khung giờ cấm nào (cho phép dùng cả ngày trong hạn mức).";
+}
+
+function applyBedtimePreset() {
+    DAYS.forEach((d) => {
+        for (let i = 0; i < 12; i++) scheduleMatrix[d.key][i] = true;   // 00:00 - 06:00
+        for (let i = 43; i < 48; i++) scheduleMatrix[d.key][i] = true;  // 21:30 - 23:59
+    });
+    renderAllScheduleCells();
+}
+
+function applyNapPreset() {
+    DAYS.forEach((d) => {
+        for (let i = 24; i < 27; i++) scheduleMatrix[d.key][i] = true;  // 12:00 - 13:30
+    });
+    renderAllScheduleCells();
+}
+
+function clearScheduleGrid() {
+    DAYS.forEach((d) => { scheduleMatrix[d.key].fill(false); });
+    renderAllScheduleCells();
+}
+
+function parseLines(rawText) {
+    return Array.from(
+        new Set(
+            (rawText || "")
+                .split(/[\n,;]+/)
+                .map((s) => s.trim().toLowerCase())
+                .filter(Boolean)
+        )
+    );
+}
+
+function renderCategoryChips() {
+    const container = document.getElementById("categoryChips");
+    container.innerHTML = "";
+    const currentDomains = new Set(parseLines(document.getElementById("dnsBlacklist").value));
+
+    DOMAIN_CATEGORIES.forEach((cat) => {
+        const allPresent = cat.domains.every((d) => currentDomains.has(d));
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `chip${allPresent ? " selected" : ""}`;
+        btn.textContent = `${cat.label} (${cat.domains.length})`;
+        btn.addEventListener("click", () => {
+            const domains = new Set(parseLines(document.getElementById("dnsBlacklist").value));
+            if (cat.domains.every((d) => domains.has(d))) {
+                cat.domains.forEach((d) => domains.delete(d));
+            } else {
+                cat.domains.forEach((d) => domains.add(d));
+            }
+            document.getElementById("dnsBlacklist").value = Array.from(domains).join("\n");
+            renderCategoryChips();
+        });
+        container.appendChild(btn);
+    });
+}
+
+function getSelectedDeviceId() {
+    const input = document.getElementById("deviceIdInput");
+    const val = parseInt(input ? input.value : "1", 10);
+    return Number.isNaN(val) || val < 1 ? 1 : val;
+}
+
+async function loadPolicy() {
+    const deviceId = getSelectedDeviceId();
+    const badge = document.getElementById("policyVersionBadge");
+    badge.textContent = "Đang tải...";
+
+    try {
+        const res = await fetch(`/policy/${deviceId}`, {
+            method: "GET",
+            headers: getAuthHeaders(false),
+            credentials: "same-origin",
+        });
+
+        if (res.status === 401) {
+            showBanner("error", "Phiên đăng nhập đã hết hạn. Đang chuyển về trang đăng nhập...");
+            setTimeout(() => { window.location.href = "/login"; }, 1200);
+            return;
+        }
+
+        const data = await res.json();
+        if (!res.ok) {
+            badge.textContent = "Lỗi tải";
+            showBanner("error", data.detail || `Không thể tải chính sách cho thiết bị #${deviceId}.`);
+            return;
+        }
+
+        document.getElementById("weekdayQuota").value = data.weekday_quota_minutes ?? 120;
+        document.getElementById("weekendQuota").value = data.weekend_quota_minutes ?? 180;
+        document.getElementById("bonusMinutes").value = data.bonus_minutes_today ?? 0;
+        lastLoadedEmergencyLocked = Boolean(data.is_emergency_locked);
+
+        document.getElementById("appBlacklist").value = (data.app_blacklist || []).join("\n");
+        document.getElementById("appBlacklistSha256").value = (data.app_blacklist_sha256 || []).join("\n");
+        document.getElementById("appWhitelist").value = (data.app_whitelist || []).join("\n");
+        document.getElementById("dnsBlacklist").value = (data.dns_blacklist || []).join("\n");
+        document.getElementById("safeSearchEnabled").checked = data.safe_search_enabled !== false;
+
+        loadBlockedHoursIntoMatrix(data.blocked_hours || {});
+        renderCategoryChips();
+
+        const hasSig = Boolean(data.hmac_signature);
+        badge.textContent = `v${data.version || 1}${hasSig ? " • HMAC ✓" : ""}`;
+        showBanner("info", `Đã tải chính sách phiên bản v${data.version || 1} của thiết bị #${deviceId}.`);
+    } catch (err) {
+        badge.textContent = "Mất kết nối";
+        showBanner("error", `Lỗi kết nối tới Server: ${err.message}`);
+    }
+}
+
+document.getElementById("dnsBlacklist").addEventListener("input", renderCategoryChips);
+
+document.getElementById("policyForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const deviceId = getSelectedDeviceId();
+    const saveBtn = document.getElementById("savePolicyBtn");
+
+    const shaList = parseLines(document.getElementById("appBlacklistSha256").value);
+    const invalidSha = shaList.find((h) => !/^[0-9a-f]{64}$/.test(h));
+    if (invalidSha) {
+        showBanner("error", `Mã băm SHA-256 không hợp lệ (cần đúng 64 ký tự hex): "${invalidSha}"`);
+        return;
+    }
+
+    const payload = {
+        weekday_quota_minutes: parseInt(document.getElementById("weekdayQuota").value, 10) || 0,
+        weekend_quota_minutes: parseInt(document.getElementById("weekendQuota").value, 10) || 0,
+        bonus_minutes_today: parseInt(document.getElementById("bonusMinutes").value, 10) || 0,
+        is_emergency_locked: lastLoadedEmergencyLocked,
+        blocked_hours: matrixToBlockedHours(),
+        app_blacklist: parseLines(document.getElementById("appBlacklist").value),
+        app_blacklist_sha256: shaList,
+        app_whitelist: parseLines(document.getElementById("appWhitelist").value),
+        dns_blacklist: parseLines(document.getElementById("dnsBlacklist").value),
+        safe_search_enabled: document.getElementById("safeSearchEnabled").checked,
+    };
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = "⏳ Đang lưu & ký HMAC...";
+
+    try {
+        const res = await fetch(`/policy/${deviceId}`, {
+            method: "PUT",
+            headers: getAuthHeaders(true),
+            credentials: "same-origin",
+            body: JSON.stringify(payload),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+            showBanner("error", data.detail || `Lưu chính sách thất bại (HTTP ${res.status}).`);
+            return;
+        }
+
+        const badge = document.getElementById("policyVersionBadge");
+        badge.textContent = `v${data.version} • HMAC ✓`;
+        showBanner(
+            "success",
+            `Đã lưu thành công chính sách v${data.version} (đã ký HMAC-SHA256) và gửi lệnh đồng bộ xuống thiết bị #${deviceId}!`
+        );
+    } catch (err) {
+        showBanner("error", `Không thể lưu chính sách: ${err.message}`);
+    } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "💾 Lưu Chính sách & Đồng bộ xuống máy trẻ";
+    }
+});
+
+// Khởi tạo giao diện và tự động tải chính sách nếu có `?device_id=...`
+(function initPolicyEditor() {
+    buildScheduleGrid();
+    renderCategoryChips();
+
+    const params = new URLSearchParams(window.location.search);
+    const paramDeviceId = params.get("device_id");
+    const input = document.getElementById("deviceIdInput");
+    if (paramDeviceId && input) {
+        input.value = paramDeviceId;
+    }
+    loadPolicy();
+})();
+</script>
 {% endblock %}
