@@ -2,17 +2,81 @@
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>OpenGuard Kids — Dashboard Phụ Huynh</title>
     <link rel="stylesheet" href="/static/css/mobile.css">
     <script src="https://unpkg.com/htmx.org@1.9.12"></script>
 </head>
 <body>
-    <header style="background: #1e40af; color: white; padding: 14px 16px; font-weight: bold;">
-        OpenGuard Kids (OGK) — Quản lý Minh bạch
+    <header class="app-header">
+        <div class="app-header-inner">
+            <a href="/" class="app-brand">
+                <span class="brand-icon" aria-hidden="true">🛡️</span>
+                <div>
+                    <div class="brand-title">OpenGuard Kids</div>
+                    <div class="brand-subtitle">Đồng hành &amp; Minh bạch</div>
+                </div>
+            </a>
+            <button type="button" id="ogkLogoutBtn" class="btn-header-logout" onclick="ogkLogout()">
+                Đăng xuất
+            </button>
+        </div>
     </header>
+
     <main class="container">
         {% block content %}{% endblock %}
     </main>
+
+    <nav id="ogkBottomNav" class="bottom-nav" aria-label="Điều hướng chính">
+        <a href="/" class="bottom-nav-item" data-path="/">
+            <span class="nav-icon" aria-hidden="true">🏠</span>
+            <span class="nav-label">Tổng quan</span>
+        </a>
+        <a href="/policy-editor" class="bottom-nav-item" data-path="/policy-editor">
+            <span class="nav-icon" aria-hidden="true">⚙️</span>
+            <span class="nav-label">Chính sách</span>
+        </a>
+        <a href="/requests-view" class="bottom-nav-item" data-path="/requests-view">
+            <span class="nav-icon" aria-hidden="true">🙋</span>
+            <span class="nav-label">Yêu cầu</span>
+        </a>
+        <a href="/reports-view" class="bottom-nav-item" data-path="/reports-view">
+            <span class="nav-icon" aria-hidden="true">📊</span>
+            <span class="nav-label">Báo cáo</span>
+        </a>
+    </nav>
+
+    <script>
+    (function () {
+        const path = window.location.pathname || "/";
+        const bottomNav = document.getElementById("ogkBottomNav");
+        const logoutBtn = document.getElementById("ogkLogoutBtn");
+
+        if (path === "/login") {
+            if (bottomNav) bottomNav.style.display = "none";
+            if (logoutBtn) logoutBtn.style.display = "none";
+            document.body.style.paddingBottom = "16px";
+            return;
+        }
+
+        document.querySelectorAll(".bottom-nav-item").forEach((link) => {
+            const target = link.getAttribute("data-path");
+            if (target === path || (target === "/" && path === "")) {
+                link.classList.add("active");
+                link.setAttribute("aria-current", "page");
+            }
+        });
+    })();
+
+    async function ogkLogout() {
+        try {
+            await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
+        } catch (e) {
+            // Bỏ qua lỗi mạng và vẫn xóa token cục bộ
+        }
+        localStorage.removeItem("access_token");
+        window.location.href = "/login";
+    }
+    </script>
 </body>
 </html>

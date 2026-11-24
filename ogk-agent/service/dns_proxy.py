@@ -4,11 +4,38 @@ PHỤ TRÁCH: Sinh viên 2 (Network Lead) - Tuần 2
 MỤC TIÊU: Xây dựng máy chủ DNS Proxy cục bộ lắng nghe ở cổng UDP 127.0.0.1:53 để lọc tên miền.
 """
 import logging
+import os
 import socket
+import sys
 import threading
 import time
 from typing import List, Callable, Dict, Optional
 from dnslib import DNSRecord, DNSHeader, RR, A, QTYPE
+
+# Đảm bảo import được gói `shared` bất kể chạy từ thư mục nào
+_ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
+
+_DEFAULT_PERMANENT_ALLOWLIST = [
+    "tongdai111.vn",
+    "baovetreem.gov.vn",
+    "moet.gov.vn",
+    "hcmus.edu.vn",
+]
+try:
+    from shared.constants import PERMANENT_ALLOWLIST_DOMAINS
+except ImportError:
+    PERMANENT_ALLOWLIST_DOMAINS = list(_DEFAULT_PERMANENT_ALLOWLIST)
+
+# Bảng ánh xạ cưỡng chế SafeSearch (F2 - Trang 7 PDF)
+SAFESEARCH_RECORDS: Dict[str, str] = {
+    "google.com": "216.239.38.120",
+    "www.google.com": "216.239.38.120",
+    "www.google.com.vn": "216.239.38.120",
+    "bing.com": "204.79.197.220",
+    "www.bing.com": "204.79.197.220",
+}
 
 logger = logging.getLogger("OGKDNSProxy")
 
@@ -31,12 +58,14 @@ class LocalDNSProxy:
         upstream_dns: str = "8.8.8.8",
         upstream_port: int = 53,
         on_domain_blocked: Callable[[str, str], None] = None,
+        safe_search_enabled: bool = True,
     ):
         self.listen_host = listen_host
         self.listen_port = listen_port
         self.upstream_dns = upstream_dns
         self.upstream_port = upstream_port
         self.on_domain_blocked = on_domain_blocked
+        self.safe_search_enabled: bool = bool(safe_search_enabled)
         self.blocked_domains: List[str] = []
         self._running = False
         self._last_blocked_time: Dict[str, float] = {}
@@ -50,10 +79,41 @@ class LocalDNSProxy:
             d.lower().strip().strip(".") for d in domains if d and d.strip().strip(".")
         ]
 
+    def set_safe_search(self, enabled: bool):
+        """Bật/tắt chế độ cưỡng chế SafeSearch cho công cụ tìm kiếm (Google, Bing)."""
+        self.safe_search_enabled = bool(enabled)
+
+    def _is_permanently_allowed(self, domain: str) -> bool:
+        """
+        Kiểm tra danh sách miễn chặn vĩnh viễn theo nguyên tắc NT6 (An toàn có ưu tiên tuyệt đối):
+        - Luôn cho phép mọi tên miền `.edu.vn`, `.gov.vn` (cổng trường học, cơ quan nhà nước).
+        - Luôn cho phép các tên miền trong `PERMANENT_ALLOWLIST_DOMAINS` (Tổng đài 111, v.v.).
+        """
+        clean = domain.strip().lower().rstrip(".")
+        if not clean:
+            return False
+        if (
+            clean == "edu.vn"
+            or clean.endswith(".edu.vn")
+            or clean == "gov.vn"
+            or clean.endswith(".gov.vn")
+        ):
+            return True
+        for allowed in PERMANENT_ALLOWLIST_DOMAINS:
+            allowed_clean = allowed.strip().lower().strip(".")
+            if not allowed_clean:
+                continue
+            if clean == allowed_clean or clean.endswith("." + allowed_clean):
+                return True
+        return False
+
     def _find_matched_blocked_domain(self, qname: str) -> Optional[str]:
         """Tìm tên miền gốc trong `self.blocked_domains` khớp với `qname`."""
         domain = qname.strip().lower().rstrip(".")
         if not domain:
+            return None
+        # Nguyên tắc NT6: Tên miền miễn chặn vĩnh viễn không bao giờ bị chặn dù có trong blacklist
+        if self._is_permanently_allowed(domain):
             return None
         for blocked in self.blocked_domains:
             if domain == blocked or domain.endswith("." + blocked):
@@ -125,6 +185,25 @@ class LocalDNSProxy:
                         "Trang web bị giới hạn theo chính sách của phụ huynh",
                     )
                 return
+
+            # Cưỡng chế SafeSearch cho công cụ tìm kiếm (F2 - Trang 7 PDF)
+            if self.safe_search_enabled and clean_domain in SAFESEARCH_RECORDS:
+                reply = request.reply()
+                if request.q.qtype == QTYPE.A:
+                    reply.add_answer(
+                        RR(
+                            request.q.qname,
+                            QTYPE.A,
+                            rdata=A(SAFESEARCH_RECORDS[clean_domain]),
+                            ttl=60,
+                        )
+                    )
+                    sock.sendto(reply.pack(), client_addr)
+                    return
+                if request.q.qtype == QTYPE.AAAA:
+                    # Trả về phản hồi IPv6 rỗng để trình duyệt dùng IPv4 SafeSearch
+                    sock.sendto(reply.pack(), client_addr)
+                    return
 
             upstream_servers = [
                 (self.upstream_dns, self.upstream_port),

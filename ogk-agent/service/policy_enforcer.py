@@ -35,6 +35,11 @@ except ImportError:
 GRACE_PERIOD_SECONDS = int(getattr(_shared_constants, "GRACE_PERIOD_SECONDS", 60))
 EVENT_QUOTA_EXCEEDED = getattr(_shared_constants, "EVENT_QUOTA_EXCEEDED", "QUOTA_EXCEEDED")
 EVENT_SCHEDULE_LOCKED = getattr(_shared_constants, "EVENT_SCHEDULE_LOCKED", "SCHEDULE_LOCKED")
+CMD_LOCK_NOW = getattr(_shared_constants, "CMD_LOCK_NOW", "LOCK_NOW")
+CMD_UNLOCK_NOW = getattr(_shared_constants, "CMD_UNLOCK_NOW", "UNLOCK_NOW")
+CMD_ADD_TIME = getattr(_shared_constants, "CMD_ADD_TIME", "ADD_TIME")
+CMD_RELOAD_POLICY = getattr(_shared_constants, "CMD_RELOAD_POLICY", "RELOAD_POLICY")
+CMD_REQUEST_DECISION = getattr(_shared_constants, "CMD_REQUEST_DECISION", "REQUEST_DECISION")
 
 DEFAULT_POLICY_HMAC_SECRET = "CHANGE_ME_IN_PRODUCTION_SUPER_SECRET_KEY"
 DEFAULT_POLICY_MAX_OFFLINE_DAYS = 7
@@ -77,12 +82,14 @@ class PolicyEnforcer:
         hmac_secret: Optional[str] = None,
         grace_period_seconds: Optional[int] = None,
         max_offline_days: int = DEFAULT_POLICY_MAX_OFFLINE_DAYS,
+        sync_client=None,
     ):
         self.local_cache = local_cache
         self.counter = screentime_counter
         self.app_controller = app_controller
         self.dns_proxy = dns_proxy
         self.ipc_server = ipc_server
+        self.sync_client = sync_client
 
         self._lock = threading.RLock()
         self._hmac_secret = hmac_secret
@@ -93,6 +100,7 @@ class PolicyEnforcer:
 
         self._current_date_str: str = datetime.now().strftime("%Y-%m-%d")
         self.recent_blocked_events: List[Dict[str, Any]] = []
+        self.pending_ui_notifications: List[Dict[str, Any]] = []
         self._warned_thresholds: set = set()
         self.active_warning: Optional[Dict[str, Any]] = None
 
@@ -544,3 +552,245 @@ class PolicyEnforcer:
             is_study_hour=is_study_hour,
             blacklist_sha256=app_blacklist_sha256,
         )
+
+    def push_ui_notification(
+        self,
+        notif_type: str,
+        title: str,
+        message: str,
+        extra: Optional[Dict[str, Any]] = None,
+    ):
+        """Đẩy 1 thông báo vào hàng đợi `pending_ui_notifications` để Tray UI hiển thị cho trẻ."""
+        item: Dict[str, Any] = {
+            "id": str(uuid.uuid4()),
+            "type": str(notif_type),
+            "title": str(title),
+            "message": str(message),
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        if isinstance(extra, dict):
+            item.update(extra)
+        with self._lock:
+            self.pending_ui_notifications.append(item)
+            if len(self.pending_ui_notifications) > 20:
+                self.pending_ui_notifications = self.pending_ui_notifications[-20:]
+
+    def pop_ui_notifications(self) -> List[Dict[str, Any]]:
+        """Lấy và xóa sạch các thông báo đang chờ hiển thị trên Tray UI (an toàn đa luồng)."""
+        with self._lock:
+            items = list(self.pending_ui_notifications)
+            self.pending_ui_notifications.clear()
+            return items
+
+    def _persist_local_policy_update(self):
+        """
+        Lưu cập nhật nóng của `current_policy` xuống `local_cache`.
+        Loại bỏ chữ ký `hmac_signature` cũ trước khi lưu tạm để tránh lệch chữ ký khi khởi động lại;
+        ngay sau đó luồng nền sẽ kéo bản Policy đã ký HMAC mới nhất từ Server về ghi đè.
+        """
+        if not self.local_cache:
+            return
+        with self._lock:
+            policy_snapshot = dict(self.current_policy)
+            policy_snapshot.pop("hmac_signature", None)
+            version = int(policy_snapshot.get("version", 1))
+        self.local_cache.save_policy(version, policy_snapshot)
+
+    def _trigger_async_policy_sync(self):
+        """Kích hoạt luồng nền gọi Heartbeat kéo bản Policy đã ký HMAC mới nhất từ Server."""
+        if self.sync_client is None or not callable(getattr(self.sync_client, "send_heartbeat_once", None)):
+            return
+        threading.Thread(
+            target=self.sync_client.send_heartbeat_once,
+            name="OGK-PolicySyncNow",
+            daemon=True,
+        ).start()
+
+    def apply_emergency_command(self, cmd_data: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Thực thi ngay lập tức (< 5 giây) gói tin lệnh khẩn cấp nhận từ WebSocket Server:
+          - `LOCK_NOW`: bật khóa khẩn cấp, lưu cache và khóa màn hình ngay.
+          - `UNLOCK_NOW`: tắt khóa khẩn cấp và lưu cache.
+          - `ADD_TIME`: cộng phút thưởng hôm nay, hủy ân hạn và báo tin vui cho Tray UI.
+          - `RELOAD_POLICY`: gọi `sync_client.send_heartbeat_once()` kéo Policy mới (có HMAC).
+          - `REQUEST_DECISION`: xử lý kết quả duyệt/từ chối yêu cầu (MORE_TIME / UNLOCK_TARGET)
+            kèm `parent_note` đẩy sang Tray UI.
+        """
+        if not isinstance(cmd_data, dict):
+            logger.warning("[EmergencyCmd] Bỏ qua gói lệnh không phải dict.")
+            return {"ok": False, "command": None, "handled": False}
+
+        command = str(cmd_data.get("command") or "").strip().upper()
+        params = cmd_data.get("params") if isinstance(cmd_data.get("params"), dict) else {}
+
+        if command == CMD_LOCK_NOW:
+            reason = str(
+                params.get("reason") or "Phụ huynh đã kích hoạt khóa khẩn cấp từ xa"
+            ).strip()
+            with self._lock:
+                self.current_policy["is_emergency_locked"] = True
+            self._persist_local_policy_update()
+            self.push_ui_notification(
+                notif_type="EMERGENCY_LOCK",
+                title="Máy tính tạm khóa từ xa",
+                message=reason,
+            )
+            logger.warning(f"[EmergencyCmd] Thực thi LOCK_NOW: {reason}")
+            if self.counter is not None:
+                self.counter.lock_workstation(reason)
+            self._trigger_async_policy_sync()
+            return {"ok": True, "command": command, "handled": True}
+
+        if command == CMD_UNLOCK_NOW:
+            with self._lock:
+                self.current_policy["is_emergency_locked"] = False
+            self._persist_local_policy_update()
+            self.push_ui_notification(
+                notif_type="EMERGENCY_UNLOCK",
+                title="Phụ huynh đã mở khóa máy",
+                message="Phụ huynh đã tắt chế độ khóa khẩn cấp, em có thể tiếp tục sử dụng máy.",
+            )
+            logger.info("[EmergencyCmd] Thực thi UNLOCK_NOW thành công.")
+            self._trigger_async_policy_sync()
+            return {"ok": True, "command": command, "handled": True}
+
+        if command == CMD_ADD_TIME:
+            raw_minutes = params.get("added_minutes", params.get("minutes", 15))
+            try:
+                added_minutes = max(0, int(raw_minutes))
+            except (TypeError, ValueError):
+                added_minutes = 15
+            parent_note = str(params.get("parent_note") or "").strip()
+
+            with self._lock:
+                current_bonus = int(self.current_policy.get("bonus_minutes_today", 0) or 0)
+                self.current_policy["bonus_minutes_today"] = current_bonus + added_minutes
+                remaining = self.get_remaining_minutes_today()
+                if remaining > 0:
+                    self._reset_grace_period()
+                    self._warned_thresholds = {
+                        t for t in self._warned_thresholds if t >= remaining
+                    }
+            self._persist_local_policy_update()
+
+            msg = f"Phụ huynh vừa thưởng thêm +{added_minutes} phút sử dụng máy hôm nay!"
+            if parent_note:
+                msg += f" Lời nhắn của bố mẹ: \"{parent_note}\""
+            self.push_ui_notification(
+                notif_type="TIME_ADDED",
+                title=f"Được cộng thêm +{added_minutes} phút!",
+                message=msg,
+                extra={"added_minutes": added_minutes, "parent_note": parent_note},
+            )
+            logger.info(f"[EmergencyCmd] Thực thi ADD_TIME (+{added_minutes} phút).")
+            self._trigger_async_policy_sync()
+            return {
+                "ok": True,
+                "command": command,
+                "handled": True,
+                "added_minutes": added_minutes,
+            }
+
+        if command == CMD_RELOAD_POLICY:
+            logger.info("[EmergencyCmd] Thực thi RELOAD_POLICY -> kéo chính sách mới qua Heartbeat.")
+            synced = False
+            if self.sync_client is not None and callable(
+                getattr(self.sync_client, "send_heartbeat_once", None)
+            ):
+                synced = bool(self.sync_client.send_heartbeat_once())
+            return {"ok": True, "command": command, "handled": True, "synced": synced}
+
+        if command == CMD_REQUEST_DECISION:
+            decision_status = str(params.get("status") or "").strip().upper()
+            request_type = str(params.get("request_type") or "").strip().upper()
+            parent_note = str(params.get("parent_note") or "").strip()
+            target_name = str(params.get("target_name") or "").strip()
+            raw_added = params.get("added_minutes", params.get("requested_minutes", 0))
+            try:
+                added_minutes = max(0, int(raw_added or 0))
+            except (TypeError, ValueError):
+                added_minutes = 0
+
+            if decision_status == "APPROVED":
+                changed_local = False
+                if request_type == "MORE_TIME" and added_minutes > 0:
+                    with self._lock:
+                        current_bonus = int(self.current_policy.get("bonus_minutes_today", 0) or 0)
+                        self.current_policy["bonus_minutes_today"] = current_bonus + added_minutes
+                        remaining = self.get_remaining_minutes_today()
+                        if remaining > 0:
+                            self._reset_grace_period()
+                            self._warned_thresholds = {
+                                t for t in self._warned_thresholds if t >= remaining
+                            }
+                    changed_local = True
+                    title = f"Yêu cầu xin thêm +{added_minutes} phút được duyệt!"
+                    msg = f"Bố mẹ đã đồng ý cộng thêm {added_minutes} phút cho em."
+                elif request_type == "UNLOCK_TARGET" and target_name:
+                    clean_target = target_name.lower().strip().strip(".")
+                    with self._lock:
+                        dns_list = [
+                            d for d in (self.current_policy.get("dns_blacklist") or [])
+                            if str(d).lower().strip().strip(".") != clean_target
+                        ]
+                        app_list = [
+                            a for a in (self.current_policy.get("app_blacklist") or [])
+                            if str(a).lower().strip() != clean_target
+                        ]
+                        self.current_policy["dns_blacklist"] = dns_list
+                        self.current_policy["app_blacklist"] = app_list
+                        self._sync_dns_proxy_settings()
+                    changed_local = True
+                    title = f"Đã mở khóa '{clean_target}'!"
+                    msg = f"Bố mẹ đã đồng ý gỡ chặn cho '{clean_target}'."
+                else:
+                    title = "Yêu cầu của em đã được duyệt!"
+                    msg = "Bố mẹ đã phê duyệt yêu cầu của em."
+
+                if parent_note:
+                    msg += f" Lời nhắn của bố mẹ: \"{parent_note}\""
+                if changed_local:
+                    self._persist_local_policy_update()
+                self.push_ui_notification(
+                    notif_type="REQUEST_APPROVED",
+                    title=title,
+                    message=msg,
+                    extra={
+                        "status": "APPROVED",
+                        "request_type": request_type,
+                        "added_minutes": added_minutes,
+                        "target_name": target_name,
+                        "parent_note": parent_note,
+                    },
+                )
+                logger.info(
+                    f"[EmergencyCmd] REQUEST_DECISION APPROVED ({request_type}, "
+                    f"added_minutes={added_minutes}, target={target_name})."
+                )
+                self._trigger_async_policy_sync()
+            else:
+                msg = "Bố mẹ chưa đồng ý yêu cầu lần này."
+                if parent_note:
+                    msg += f" Lời nhắn của bố mẹ: \"{parent_note}\""
+                self.push_ui_notification(
+                    notif_type="REQUEST_REJECTED",
+                    title="Phản hồi từ bố mẹ",
+                    message=msg,
+                    extra={
+                        "status": decision_status or "REJECTED",
+                        "request_type": request_type,
+                        "target_name": target_name,
+                        "parent_note": parent_note,
+                    },
+                )
+                logger.info(f"[EmergencyCmd] REQUEST_DECISION {decision_status or 'REJECTED'}.")
+
+            return {
+                "ok": True,
+                "command": command,
+                "handled": True,
+                "status": decision_status,
+            }
+
+        logger.warning(f"[EmergencyCmd] Không nhận diện được lệnh WebSocket: '{command}'")
+        return {"ok": False, "command": command, "handled": False}

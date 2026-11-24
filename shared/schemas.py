@@ -1,5 +1,6 @@
 """
 FILE: shared/schemas.py
+PHỤ TRÁCH: Văn Quân - Giai đoạn 3
 Định nghĩa cấu trúc gói tin JSON (Pydantic Schemas) trao đổi qua HTTPS REST API và WebSocket.
 """
 from datetime import datetime
@@ -28,6 +29,10 @@ class PolicyPayload(BaseModel):
         default_factory=list,
         description="Danh sách tên file thực thi bị cấm (ví dụ: ['valorant.exe', 'steam.exe'])"
     )
+    app_blacklist_sha256: List[str] = Field(
+        default_factory=list,
+        description="Danh sách mã băm SHA-256 của file .exe bị chặn"
+    )
     app_whitelist: List[str] = Field(
         default_factory=list,
         description="Danh sách ứng dụng học tập luôn được phép chạy (ví dụ: ['code.exe', 'winword.exe'])"
@@ -36,10 +41,22 @@ class PolicyPayload(BaseModel):
         default_factory=list,
         description="Danh sách tên miền bị chặn (ví dụ: ['tiktok.com', 'facebook.com'])"
     )
+    safe_search_enabled: bool = Field(
+        True,
+        description="Bật/tắt cưỡng chế SafeSearch trên DNS Proxy"
+    )
+    hmac_signature: Optional[str] = Field(
+        None,
+        description="Chữ ký toàn vẹn HMAC-SHA256 của Policy"
+    )
 
 
 class AgentEventItem(BaseModel):
     """Một sự kiện ghi nhận trên máy trẻ (chặn app, chặn web, hoặc thống kê thời gian)."""
+    idempotency_key: str = Field(
+        ...,
+        description="UUID duy nhất chống trùng lặp khi gửi bù sự kiện offline"
+    )
     event_type: str
     target_name: str = Field(..., description="Tên file .exe hoặc tên miền bị chặn / đang dùng")
     reason: str = Field(..., description="Lý do chặn hiển thị minh bạch cho trẻ")

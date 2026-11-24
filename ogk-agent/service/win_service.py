@@ -6,6 +6,7 @@ MỤC TIÊU: Điểm khởi chạy Windows Service chạy nền dưới quyền 
           LocalCacheDB, ScreenTimeCounter, AppController, LocalDNSProxy,
           PolicyEnforcer, LocalIPCServer và AgentSyncClient.
 """
+import asyncio
 from datetime import datetime
 import json
 import logging
@@ -212,6 +213,19 @@ class OGKServiceRunner:
                 logger.error(f"[Heartbeat] Lỗi trong nhịp đồng bộ: {exc}")
             self._stop_event.wait(HEARTBEAT_INTERVAL_SECONDS)
 
+    def _websocket_loop(self):
+        """Worker thread duy trì kênh WebSocket hai chiều (< 5 giây) với OGK-Server."""
+        if self.sync_client is None:
+            return
+        logger.info(
+            f"[WebSocket] Bắt đầu luồng nhận lệnh khẩn cấp tới {self.sync_client.server_url} "
+            f"(device_id={self.sync_client.device_id})."
+        )
+        try:
+            asyncio.run(self.sync_client.listen_websocket_commands())
+        except Exception as exc:
+            logger.error(f"[WebSocket] Luồng WebSocket dừng với lỗi: {exc}")
+
     def initialize_components(self):
         """Khởi tạo và nối dây tất cả 7 thành phần cốt lõi của OGK-Agent."""
         self.agent_config = self._load_agent_config()
@@ -237,7 +251,7 @@ class OGKServiceRunner:
             on_domain_blocked=self._on_domain_blocked,
         )
 
-        # 5. Bộ não PolicyEnforcer (sẽ gắn `ipc_server` ngay sau khi khởi tạo LocalIPCServer)
+        # 5. Bộ não PolicyEnforcer (sẽ gắn `ipc_server` và `sync_client` ngay sau khi khởi tạo)
         hmac_secret = self.agent_config.get("policy_hmac_secret") if self.agent_config else None
         self.policy_enforcer = PolicyEnforcer(
             local_cache=self.local_cache,
@@ -248,7 +262,7 @@ class OGKServiceRunner:
             hmac_secret=hmac_secret,
         )
 
-        # 6. Client đồng bộ Heartbeat 60s (chỉ bật nếu thiết bị đã ghép nối qua enroll_cli.py)
+        # 6. Client đồng bộ Heartbeat 60s + WebSocket (chỉ bật nếu thiết bị đã ghép nối qua enroll_cli.py)
         if self.agent_config is not None:
             ca_cert_path = self.agent_config.get("ca_cert_path") or SERVER_CERT_PATH
             self.sync_client = AgentSyncClient(
@@ -259,6 +273,7 @@ class OGKServiceRunner:
                 local_cache=self.local_cache,
                 policy_enforcer=self.policy_enforcer,
             )
+            self.policy_enforcer.sync_client = self.sync_client
         else:
             self.sync_client = None
 
@@ -273,7 +288,7 @@ class OGKServiceRunner:
         self.policy_enforcer.ipc_server = self.ipc_server
 
     def start(self):
-        """Khởi động toàn bộ luồng nền (IPC, DNS, Heartbeat) và vòng lặp thực thi mỗi 2 giây."""
+        """Khởi động toàn bộ luồng nền (IPC, DNS, Heartbeat, WebSocket) và vòng lặp thực thi mỗi 2 giây."""
         logger.info("Đang khởi động các thành phần của OGK-Agent Service...")
         self._stopped_once = False
         self._stop_event.clear()
@@ -304,6 +319,13 @@ class OGKServiceRunner:
             )
             heartbeat_thread.start()
 
+            ws_thread = threading.Thread(
+                target=self._websocket_loop,
+                name="OGK-WebSocket",
+                daemon=True,
+            )
+            ws_thread.start()
+
         logger.info("OGK-Agent Service đã sẵn sàng — bắt đầu vòng lặp PolicyEnforcer (mỗi 2 giây).")
         try:
             while self.running and not self._stop_event.is_set():
@@ -316,7 +338,7 @@ class OGKServiceRunner:
             self.stop()
 
     def stop(self):
-        """Dừng sạch tất cả luồng nền, đóng socket IPC/DNS và lưu số giây đã sử dụng xuống SQLite."""
+        """Dừng sạch tất cả luồng nền, đóng socket IPC/DNS/WebSocket và lưu số giây đã sử dụng xuống SQLite."""
         if self._stopped_once:
             return
         self._stopped_once = True
@@ -324,6 +346,12 @@ class OGKServiceRunner:
         logger.info("Đang dừng OGK-Agent Service...")
         self.running = False
         self._stop_event.set()
+
+        if self.sync_client is not None and hasattr(self.sync_client, "stop_websocket"):
+            try:
+                self.sync_client.stop_websocket()
+            except Exception as exc:
+                logger.debug(f"Lỗi khi dừng WebSocket Client: {exc}")
 
         if self.ipc_server is not None:
             try:
