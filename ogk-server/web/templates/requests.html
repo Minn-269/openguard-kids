@@ -1,8 +1,259 @@
 {% extends "base.html" %}
 {% block content %}
+<div id="statusBanner" class="status-banner" role="alert"></div>
+
 <div class="card">
-    <h2>Yêu cầu "Xin thêm giờ / Mở khóa" từ trẻ</h2>
-    <!-- TODO [SV4 - Tuần 3]: Hiển thị danh sách yêu cầu đang chờ duyệt kèm 3 nút:
-         [+15 phút] [+30 phút] [Từ chối kèm lời nhắn] -->
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
+        <h2 style="margin-bottom: 0;">🙋 Yêu cầu từ con (Tương tác hai chiều — NT3)</h2>
+        <button type="button" class="btn btn-outline btn-sm" onclick="loadRequests()">
+            🔄 Làm mới
+        </button>
+    </div>
+    <p class="section-desc">
+        Xem và phản hồi tức thời các yêu cầu <strong>"Xin thêm giờ"</strong> hoặc <strong>"Em nghĩ trang/ứng dụng này bị chặn nhầm"</strong>. Phản hồi và lời nhắn sẽ hiện trên máy con trong <code>&lt; 5 giây</code>.
+    </p>
+
+    <div class="schedule-presets" style="margin-bottom: 0;">
+        <button type="button" class="chip selected" data-filter="" onclick="setFilter(this, '')">
+            Tất cả
+        </button>
+        <button type="button" class="chip" data-filter="PENDING" onclick="setFilter(this, 'PENDING')">
+            ⏳ Đang chờ duyệt
+        </button>
+        <button type="button" class="chip" data-filter="APPROVED" onclick="setFilter(this, 'APPROVED')">
+            ✅ Đã đồng ý
+        </button>
+        <button type="button" class="chip" data-filter="REJECTED" onclick="setFilter(this, 'REJECTED')">
+            ❌ Đã từ chối
+        </button>
+    </div>
 </div>
+
+<div id="requestsContainer">
+    <div class="card" style="text-align: center; color: #64748b; padding: 24px;">
+        Đang tải danh sách yêu cầu...
+    </div>
+</div>
+
+<script>
+let currentStatusFilter = "";
+
+function getAuthHeaders(includeJson = true) {
+    const headers = {};
+    if (includeJson) headers["Content-Type"] = "application/json";
+    const token = localStorage.getItem("access_token");
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+}
+
+function showBanner(type, message) {
+    const el = document.getElementById("statusBanner");
+    el.className = `status-banner show ${type}`;
+    el.textContent = message;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function formatDateTime(isoStr) {
+    if (!isoStr) return "";
+    try {
+        const dt = new Date(isoStr.endsWith("Z") ? isoStr : `${isoStr}Z`);
+        if (Number.isNaN(dt.getTime())) return isoStr;
+        return dt.toLocaleString("vi-VN");
+    } catch (e) {
+        return isoStr;
+    }
+}
+
+function setFilter(btn, statusVal) {
+    currentStatusFilter = statusVal;
+    document.querySelectorAll(".chip[data-filter]").forEach((el) => el.classList.remove("selected"));
+    if (btn) btn.classList.add("selected");
+    loadRequests();
+}
+
+function renderStatusBadge(status) {
+    if (status === "APPROVED") {
+        return '<span class="badge badge-online">✅ Đã đồng ý</span>';
+    }
+    if (status === "REJECTED") {
+        return '<span class="badge badge-danger">❌ Đã từ chối</span>';
+    }
+    return '<span class="badge" style="background: #fffbeb; color: #b45309;">⏳ Chờ phê duyệt</span>';
+}
+
+async function loadRequests() {
+    const container = document.getElementById("requestsContainer");
+    const qs = currentStatusFilter ? `?status=${encodeURIComponent(currentStatusFilter)}` : "";
+
+    try {
+        const res = await fetch(`/commands/requests${qs}`, {
+            method: "GET",
+            credentials: "same-origin",
+            headers: getAuthHeaders(false),
+        });
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        const data = await res.json();
+        const items = data.items || [];
+
+        if (items.length === 0) {
+            container.innerHTML = `
+                <div class="card" style="text-align: center; padding: 28px 16px; color: #64748b;">
+                    <div style="font-size: 32px; margin-bottom: 6px;">📭</div>
+                    <strong>Chưa có yêu cầu nào trong mục này.</strong>
+                    <div style="font-size: 13px; margin-top: 4px;">Khi con gửi yêu cầu từ biểu tượng khay hệ thống trên máy tính, yêu cầu sẽ xuất hiện tại đây.</div>
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = items.map((item) => {
+            const isMoreTime = item.request_type === "MORE_TIME";
+            const typeTitle = isMoreTime
+                ? `⏱️ Xin thêm +${item.requested_minutes || 15} phút`
+                : `🌐 Báo chặn nhầm: <code>${escapeHtml(item.target_name || "")}</code>`;
+
+            const onlineDot = item.device_online
+                ? '<span class="badge badge-online">🟢 Online</span>'
+                : '<span class="badge badge-offline">⚪ Offline</span>';
+
+            let actionsHtml = "";
+            if (item.status === "PENDING") {
+                if (isMoreTime) {
+                    actionsHtml = `
+                        <div class="form-group" style="margin-top: 10px; margin-bottom: 8px;">
+                            <label class="form-label" for="note-${item.id}">💬 Lời nhắn gửi cho con (tùy chọn)</label>
+                            <input
+                                type="text"
+                                id="note-${item.id}"
+                                class="form-input"
+                                placeholder="VD: Đồng ý, con nộp bài xong nhớ nghỉ mắt nhé!"
+                            >
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <button type="button" class="btn btn-success" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'APPROVED', 15)">
+                                ✅ Duyệt +15p
+                            </button>
+                            <button type="button" class="btn btn-primary" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'APPROVED', 30)">
+                                ✅ Duyệt +30p
+                            </button>
+                        </div>
+                        <button type="button" class="btn btn-danger" onclick="decideRequest(${item.id}, 'REJECTED', 0)">
+                            ❌ Từ chối kèm lời nhắn
+                        </button>
+                    `;
+                } else {
+                    actionsHtml = `
+                        <div class="form-group" style="margin-top: 10px; margin-bottom: 8px;">
+                            <label class="form-label" for="note-${item.id}">💬 Lời nhắn gửi cho con (tùy chọn)</label>
+                            <input
+                                type="text"
+                                id="note-${item.id}"
+                                class="form-input"
+                                placeholder="VD: Bố/Mẹ đã mở lại trang học tập này cho con rồi nhé!"
+                            >
+                        </div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+                            <button type="button" class="btn btn-success" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'APPROVED', 0)">
+                                🔓 Duyệt mở chặn
+                            </button>
+                            <button type="button" class="btn btn-danger" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'REJECTED', 0)">
+                                ❌ Từ chối
+                            </button>
+                        </div>
+                    `;
+                }
+            } else if (item.parent_note) {
+                actionsHtml = `
+                    <div style="margin-top: 10px; padding: 8px 10px; background: #f8fafc; border-radius: 8px; font-size: 13px; color: #334155;">
+                        💬 <strong>Lời nhắn của bố mẹ:</strong> "${escapeHtml(item.parent_note)}"
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="card" id="req-card-${item.id}">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+                        <div>
+                            <div style="font-size: 15px; font-weight: 700;">${typeTitle}</div>
+                            <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
+                                👦 <strong>${escapeHtml(item.child_name)}</strong> (${escapeHtml(item.device_name)} · #${item.device_id})
+                                · ${formatDateTime(item.created_at)}
+                            </div>
+                        </div>
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                            ${onlineDot}
+                            ${renderStatusBadge(item.status)}
+                        </div>
+                    </div>
+
+                    <div style="padding: 10px 12px; background: #eff6ff; border-left: 3px solid #2563eb; border-radius: 6px; font-size: 14px;">
+                        🗣️ <strong>Lý do của con:</strong> "${escapeHtml(item.child_reason)}"
+                    </div>
+
+                    ${actionsHtml}
+                </div>
+            `;
+        }).join("");
+    } catch (err) {
+        container.innerHTML = `<div class="card" style="color: #dc2626;">Không thể tải danh sách yêu cầu: ${escapeHtml(String(err))}</div>`;
+    }
+}
+
+async function decideRequest(requestId, statusDecision, addedMinutes) {
+    const noteEl = document.getElementById(`note-${requestId}`);
+    const parentNote = noteEl ? noteEl.value.trim() : "";
+
+    const body = {
+        status: statusDecision,
+        parent_note: parentNote || null,
+    };
+    if (statusDecision === "APPROVED" && addedMinutes > 0) {
+        body.added_minutes = addedMinutes;
+    }
+
+    try {
+        const res = await fetch(`/commands/requests/${requestId}/decide`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: getAuthHeaders(true),
+            body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showBanner("error", data.detail || "Không thể xử lý yêu cầu.");
+            return;
+        }
+
+        const wsMsg = data.ws_delivered
+            ? "Phản hồi đã hiện ngay trên máy tính của con (< 5s)!"
+            : "Đã lưu quyết định — máy con sẽ cập nhật ngay khi trực tuyến.";
+        showBanner(
+            "success",
+            statusDecision === "APPROVED"
+                ? `✅ Đã phê duyệt yêu cầu #${requestId}. ${wsMsg}`
+                : `📩 Đã từ chối yêu cầu #${requestId}. ${wsMsg}`
+        );
+        loadRequests();
+    } catch (err) {
+        showBanner("error", `Lỗi mạng khi gửi quyết định: ${err}`);
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    loadRequests();
+});
+</script>
 {% endblock %}

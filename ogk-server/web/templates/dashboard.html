@@ -1,9 +1,328 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="card">
-    <h2>Trạng thái thiết bị của trẻ</h2>
-    <p>Thời gian đã dùng hôm nay: <strong>-- / -- phút</strong></p>
-    <!-- TODO [SV4 - Tuần 3]: Gắn nút HTMX gửi lệnh Khóa máy khẩn cấp hoặc Mở khóa qua /commands -->
-    <button class="btn btn-danger">Khóa máy khẩn cấp (WebSocket &lt; 2s)</button>
+<div id="statusBanner" class="status-banner" role="alert"></div>
+
+<!-- Thanh chào phụ huynh & thông báo yêu cầu đang chờ -->
+<div class="card" style="background: linear-gradient(135deg, #eff6ff, #ffffff); border-color: #bfdbfe;">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+        <div>
+            <h2 style="margin-bottom: 2px;">👋 Xin chào, {{ parent.full_name if parent else "Phụ huynh" }}!</h2>
+            <p class="section-desc" style="margin-bottom: 0;">
+                Điều khiển thời gian thực qua kênh WebSocket (<code>&lt; 5 giây</code>) &amp; quản lý minh bạch cùng con.
+            </p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="toggleEnrollBox()">
+            ➕ Thêm máy của con
+        </button>
+    </div>
+
+    {% if pending_requests_count and pending_requests_count > 0 %}
+    <div style="margin-top: 12px; padding: 10px 12px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+        <span style="font-size: 13px; color: #92400e; font-weight: 600;">
+            🙋 Có {{ pending_requests_count }} yêu cầu "Xin thêm giờ / Báo chặn nhầm" từ con đang chờ duyệt!
+        </span>
+        <a href="/requests-view" class="btn btn-primary btn-sm" style="text-decoration: none;">
+            Xem &amp; Duyệt ngay
+        </a>
+    </div>
+    {% endif %}
 </div>
+
+<!-- Khung tạo mã ghép nối thiết bị mới ngay trên Dashboard -->
+<div id="enrollBox" class="card" style="display: none; border-color: #93c5fd;">
+    <h3>🔗 Tạo mã ghép nối thiết bị mới</h3>
+    <p class="section-desc">
+        Nhập tên của con và tên máy tính để nhận mã ghép nối dùng 1 lần (nhập bằng lệnh <code>enroll_cli.py</code> trên máy con).
+    </p>
+    <form id="createEnrollForm" onsubmit="createEnrollmentCode(event)">
+        <div class="form-row">
+            <div class="form-group">
+                <label class="form-label" for="childNameInput">Tên của con</label>
+                <input type="text" id="childNameInput" class="form-input" placeholder="VD: Bé Minh" required>
+            </div>
+            <div class="form-group">
+                <label class="form-label" for="deviceNameInput">Tên thiết bị</label>
+                <input type="text" id="deviceNameInput" class="form-input" value="Windows-11-PC" required>
+            </div>
+        </div>
+        <button type="submit" class="btn btn-primary" style="margin-top: 0;">Tạo mã ghép nối</button>
+    </form>
+    <div id="enrollCodeResult" style="display: none; margin-top: 12px; padding: 12px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; font-size: 13px; color: #166534;"></div>
+</div>
+
+<!-- Danh sách thẻ thiết bị của trẻ -->
+{% if devices and devices|length > 0 %}
+    {% for dev in devices %}
+    <div class="card" id="device-card-{{ dev.id }}">
+        <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+            <div>
+                <h2 style="margin-bottom: 2px;">👦 {{ dev.child_name }} <span style="font-size: 13px; font-weight: 500; color: #64748b;">({{ dev.device_name }} · #{{ dev.id }})</span></h2>
+                <div style="font-size: 12px; color: #64748b;">
+                    Đồng bộ gần nhất: <span>{{ dev.last_heartbeat_str }}</span>
+                </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                {% if dev.is_online %}
+                <span class="badge badge-online">🟢 Online (WebSocket)</span>
+                {% else %}
+                <span class="badge badge-offline">⚪ Offline</span>
+                {% endif %}
+                <span class="badge badge-version" id="ver-badge-{{ dev.id }}">Policy v{{ dev.policy_version }}</span>
+                <span
+                    class="badge badge-danger"
+                    id="lock-badge-{{ dev.id }}"
+                    style="display: {{ 'inline-flex' if dev.is_emergency_locked else 'none' }};"
+                >
+                    🔒 Đang khóa khẩn
+                </span>
+            </div>
+        </div>
+
+        {% if not dev.is_enrolled and dev.enrollment_code %}
+        <div style="margin-bottom: 12px; padding: 10px 12px; background: #eff6ff; border: 1px dashed #3b82f6; border-radius: 10px; font-size: 13px;">
+            📌 Thiết bị chưa hoàn tất ghép nối. Mã dùng 1 lần:
+            <strong style="font-size: 16px; letter-spacing: 1px; color: #1e40af;">{{ dev.enrollment_code }}</strong>
+        </div>
+        {% endif %}
+
+        <!-- Thanh tiến độ thời gian sử dụng trong ngày -->
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin-bottom: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; font-size: 14px;">
+                <span>
+                    Đã dùng hôm nay:
+                    <strong id="used-min-{{ dev.id }}">{{ dev.used_minutes_today }}</strong> /
+                    <strong id="total-quota-{{ dev.id }}">{{ dev.total_quota }}</strong> phút
+                    {% if dev.bonus_minutes_today > 0 %}
+                    <span id="bonus-tag-{{ dev.id }}" style="font-size: 12px; color: #16a34a;">(+{{ dev.bonus_minutes_today }}p thưởng)</span>
+                    {% else %}
+                    <span id="bonus-tag-{{ dev.id }}" style="font-size: 12px; color: #16a34a; display: none;"></span>
+                    {% endif %}
+                </span>
+                <span style="font-size: 13px; font-weight: 700; color: {{ '#dc2626' if dev.remaining_minutes <= 10 else '#1e40af' }};">
+                    Còn lại: <span id="remain-min-{{ dev.id }}">{{ dev.remaining_minutes }}</span> phút
+                </span>
+            </div>
+            <div style="width: 100%; height: 10px; background: #e2e8f0; border-radius: 999px; overflow: hidden;">
+                <div
+                    id="usage-bar-{{ dev.id }}"
+                    style="height: 100%; width: {{ dev.usage_percent }}%; background: {{ '#dc2626' if dev.usage_percent >= 90 else ('#d97706' if dev.usage_percent >= 75 else '#2563eb') }}; transition: width 0.25s ease;"
+                ></div>
+            </div>
+        </div>
+
+        <!-- 4 Nút điều khiển tức thời theo đúng yêu cầu Giai đoạn 4 -->
+        <div class="form-row" style="gap: 8px;">
+            <button
+                type="button"
+                class="btn btn-danger"
+                style="margin-top: 0;"
+                onclick="sendEmergencyLock({{ dev.id }}, true, '{{ dev.child_name | e }}')"
+            >
+                🔒 Khóa máy ngay
+            </button>
+            <button
+                type="button"
+                class="btn btn-outline"
+                style="margin-top: 0;"
+                onclick="sendEmergencyLock({{ dev.id }}, false, '{{ dev.child_name | e }}')"
+            >
+                🔓 Mở khóa máy
+            </button>
+        </div>
+
+        <div class="form-row" style="gap: 8px; margin-top: 8px;">
+            <button
+                type="button"
+                class="btn btn-success"
+                style="margin-top: 0;"
+                onclick="sendAddBonusTime({{ dev.id }}, 15, '{{ dev.child_name | e }}')"
+            >
+                🎁 Thưởng +15 phút
+            </button>
+            <a
+                href="/policy-editor"
+                class="btn btn-primary"
+                style="margin-top: 0; text-decoration: none;"
+            >
+                ⚙️ Cấu hình chính sách
+            </a>
+        </div>
+
+        <!-- Nút xóa toàn bộ dữ liệu sự kiện của con (Yêu cầu bắt buộc F3 — Trang 8 PDF) -->
+        <button
+            type="button"
+            class="btn btn-outline"
+            style="margin-top: 10px; border-color: #fecaca; color: #b91c1c; background: #fff5f5;"
+            onclick="purgeChildData({{ dev.id }}, '{{ dev.child_name | e }}')"
+        >
+            🗑️ Xóa toàn bộ dữ liệu của con tôi
+        </button>
+    </div>
+    {% endfor %}
+{% else %}
+    <div class="card" style="text-align: center; padding: 28px 16px;">
+        <div style="font-size: 36px; margin-bottom: 8px;">🖥️</div>
+        <h2>Chưa có thiết bị nào được ghép nối</h2>
+        <p class="section-desc">
+            Bấm nút <strong>"➕ Thêm máy của con"</strong> phía trên để tạo mã ghép nối 6 ký tự và kết nối máy tính Windows của trẻ.
+        </p>
+        <button type="button" class="btn btn-primary" style="max-width: 260px;" onclick="toggleEnrollBox(true)">
+            ➕ Tạo mã ghép nối đầu tiên
+        </button>
+    </div>
+{% endif %}
+
+<script>
+function getAuthHeaders(includeJson = true) {
+    const headers = {};
+    if (includeJson) headers["Content-Type"] = "application/json";
+    const token = localStorage.getItem("access_token");
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+}
+
+function showBanner(type, message) {
+    const el = document.getElementById("statusBanner");
+    el.className = `status-banner show ${type}`;
+    el.textContent = message;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function toggleEnrollBox(forceOpen = null) {
+    const box = document.getElementById("enrollBox");
+    if (!box) return;
+    if (forceOpen === true) {
+        box.style.display = "block";
+    } else {
+        box.style.display = box.style.display === "none" ? "block" : "none";
+    }
+}
+
+async function createEnrollmentCode(e) {
+    e.preventDefault();
+    const childName = document.getElementById("childNameInput").value.trim();
+    const deviceName = document.getElementById("deviceNameInput").value.trim() || "Windows-11-PC";
+    const resBox = document.getElementById("enrollCodeResult");
+
+    try {
+        const res = await fetch("/enroll/create-code", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: getAuthHeaders(true),
+            body: JSON.stringify({ child_name: childName, device_name: deviceName }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showBanner("error", data.detail || "Không thể tạo mã ghép nối.");
+            return;
+        }
+        resBox.style.display = "block";
+        resBox.innerHTML = `
+            ✅ Đã tạo hồ sơ thiết bị <strong>#${data.device_id}</strong>!<br>
+            Mã ghép nối 1 lần: <strong style="font-size: 18px; letter-spacing: 1.5px;">${data.enrollment_code}</strong><br>
+            <span style="font-size: 12px;">Chạy trên máy con: <code>python installer/enroll_cli.py --server ${window.location.origin} --code ${data.enrollment_code}</code></span>
+            <div style="margin-top: 8px;"><button type="button" class="btn btn-outline btn-sm" onclick="window.location.reload()">🔄 Làm mới danh sách thiết bị</button></div>
+        `;
+    } catch (err) {
+        showBanner("error", `Lỗi kết nối máy chủ: ${err}`);
+    }
+}
+
+async function sendEmergencyLock(deviceId, lockFlag, childName) {
+    const actionLabel = lockFlag ? "Khóa máy khẩn cấp" : "Mở khóa máy";
+    try {
+        const res = await fetch(`/commands/${deviceId}/emergency-lock`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: getAuthHeaders(true),
+            body: JSON.stringify({ lock: Boolean(lockFlag) }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showBanner("error", data.detail || `Không thể thực hiện '${actionLabel}'.`);
+            return;
+        }
+
+        const lockBadge = document.getElementById(`lock-badge-${deviceId}`);
+        if (lockBadge) {
+            lockBadge.style.display = data.is_emergency_locked ? "inline-flex" : "none";
+        }
+        const verBadge = document.getElementById(`ver-badge-${deviceId}`);
+        if (verBadge && data.policy_version) {
+            verBadge.textContent = `Policy v${data.policy_version}`;
+        }
+
+        const wsNote = data.ws_delivered
+            ? "Đã đẩy lệnh qua WebSocket tức thời (< 5s)!"
+            : "Thiết bị đang Offline — lệnh đã lưu và sẽ áp dụng ngay khi máy trẻ kết nối lại.";
+        showBanner("success", `✅ [${childName}] ${actionLabel} thành công. ${wsNote}`);
+    } catch (err) {
+        showBanner("error", `Lỗi mạng khi gửi lệnh: ${err}`);
+    }
+}
+
+async function sendAddBonusTime(deviceId, minutes, childName) {
+    try {
+        const res = await fetch(`/commands/${deviceId}/add-time`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: getAuthHeaders(true),
+            body: JSON.stringify({
+                minutes: minutes,
+                parent_note: `Bố/Mẹ thưởng thêm +${minutes} phút cho con!`,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showBanner("error", data.detail || "Không thể cộng thêm thời gian.");
+            return;
+        }
+
+        const totalEl = document.getElementById(`total-quota-${deviceId}`);
+        const remainEl = document.getElementById(`remain-min-${deviceId}`);
+        const bonusTag = document.getElementById(`bonus-tag-${deviceId}`);
+        const verBadge = document.getElementById(`ver-badge-${deviceId}`);
+
+        if (totalEl) totalEl.textContent = String(parseInt(totalEl.textContent || "0", 10) + minutes);
+        if (remainEl) remainEl.textContent = String(parseInt(remainEl.textContent || "0", 10) + minutes);
+        if (bonusTag && data.bonus_minutes_today !== undefined) {
+            bonusTag.style.display = "inline";
+            bonusTag.textContent = `(+${data.bonus_minutes_today}p thưởng)`;
+        }
+        if (verBadge && data.policy_version) {
+            verBadge.textContent = `Policy v${data.policy_version}`;
+        }
+
+        const wsNote = data.ws_delivered
+            ? "Máy của con đã nhận thêm giờ ngay qua WebSocket!"
+            : "Đã lưu vào chính sách — sẽ đồng bộ khi máy con trực tuyến.";
+        showBanner("success", `🎁 Đã thưởng +${minutes} phút cho ${childName}. ${wsNote}`);
+    } catch (err) {
+        showBanner("error", `Lỗi mạng khi cộng thêm giờ: ${err}`);
+    }
+}
+
+async function purgeChildData(deviceId, childName) {
+    const confirmed = window.confirm(
+        `Bạn có chắc chắn muốn XÓA TOÀN BỘ lịch sử sự kiện của "${childName}" (Thiết bị #${deviceId}) không?\n\nHành động này thực thi quyền xóa dữ liệu trẻ em (F3) và không thể hoàn tác.`
+    );
+    if (!confirmed) return;
+
+    try {
+        const res = await fetch(`/events/${deviceId}/purge`, {
+            method: "DELETE",
+            credentials: "same-origin",
+            headers: getAuthHeaders(false),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            showBanner("error", data.detail || "Không thể xóa dữ liệu sự kiện.");
+            return;
+        }
+        showBanner("success", `🗑️ ${data.message || "Đã xóa toàn bộ dữ liệu sự kiện của con thành công."}`);
+    } catch (err) {
+        showBanner("error", `Lỗi mạng khi xóa dữ liệu: ${err}`);
+    }
+}
+</script>
 {% endblock %}

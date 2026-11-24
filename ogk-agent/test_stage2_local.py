@@ -134,7 +134,7 @@ def test_1_policy_and_schedule(tmp_dir: str):
     cache.save_policy(SAMPLE_POLICY["version"], SAMPLE_POLICY)
     check(cache.load_policy() == SAMPLE_POLICY, "save_policy() rồi load_policy() trả về đúng sample_policy")
 
-    counter = ScreenTimeCounter(dry_run=True)
+    counter = ScreenTimeCounter(dry_run=True, idle_timeout_seconds=1e9)
     enforcer = make_enforcer(cache, counter)
     check(enforcer.current_policy == SAMPLE_POLICY, "PolicyEnforcer tự nạp chính sách từ LocalCacheDB khi khởi tạo")
 
@@ -265,7 +265,7 @@ def test_3_app_blocking(tmp_dir: str, allow_gui: bool):
     cache = LocalCacheDB(os.path.join(tmp_dir, "test3_cache.db"))
     policy = dict(SAMPLE_POLICY, blocked_hours={}, weekday_quota_minutes=1440, weekend_quota_minutes=1440)
     cache.save_policy(policy["version"], policy)
-    counter = ScreenTimeCounter(dry_run=True)
+    counter = ScreenTimeCounter(dry_run=True, idle_timeout_seconds=1e9)
     enforcer = make_enforcer(cache, counter)
 
     subprocess.Popen(["notepad.exe"])
@@ -308,7 +308,7 @@ def test_4_screentime_persistence(tmp_dir: str):
     cache = LocalCacheDB(db_path)
     check(cache.load_daily_usage(today) == 0, "Ngày mới chưa có dữ liệu -> load_daily_usage() = 0")
 
-    counter = ScreenTimeCounter(used_seconds_initial=cache.load_daily_usage(today), dry_run=True)
+    counter = ScreenTimeCounter(used_seconds_initial=cache.load_daily_usage(today), dry_run=True, idle_timeout_seconds=1e9)
     counter._last_tick -= 10  # giả lập 10 giây trôi qua theo đồng hồ đơn điệu
     counter.tick()
     check(counter.used_seconds_today == 10, "tick() cộng đúng 10 giây theo time.monotonic()")
@@ -319,7 +319,7 @@ def test_4_screentime_persistence(tmp_dir: str):
     cache = LocalCacheDB(db_path)
     restored = cache.load_daily_usage(today)
     check(restored == 10, "Bật lại chương trình: đọc lại đúng 10 giây đã dùng (không về 0)")
-    counter = ScreenTimeCounter(used_seconds_initial=restored, dry_run=True)
+    counter = ScreenTimeCounter(used_seconds_initial=restored, dry_run=True, idle_timeout_seconds=1e9)
     counter._last_tick -= 5
     counter.tick()
     check(counter.used_seconds_today == 15, "Tiếp tục đếm từ giây thứ 10 -> 15 giây")
