@@ -7,13 +7,17 @@ MỤC TIÊU: Đảm nhiệm 2 kênh truyền thông mạng giữa OGK-Agent và 
 """
 import asyncio
 from datetime import datetime
+import inspect
+import json
 import logging
 import os
+import ssl
 import time
 from typing import Any, Dict, List, Optional
 import uuid
 
 import httpx
+import websockets
 
 logger = logging.getLogger("OGKSyncClient")
 
@@ -27,6 +31,9 @@ class AgentSyncClient:
         self.local_cache = local_cache
         self.policy_enforcer = policy_enforcer
         self.last_server_sync_at: Optional[datetime] = None
+        self._ws_stop_requested: bool = False
+        self._active_ws: Any = None
+        self._ws_loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _build_event_item(self, row: Dict[str, Any]) -> Dict[str, Any]:
         """Chuẩn hóa 1 bản ghi sự kiện từ `local_cache` thành gói tin gửi lên Server."""
@@ -166,6 +173,100 @@ class AgentSyncClient:
 
         return True
 
+    def submit_access_request(self, request_payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Gửi yêu cầu 'Xin thêm giờ' hoặc 'Em nghĩ trang này bị chặn nhầm' từ trẻ (Tray UI -> IPC)
+        lên OGK-Server qua HTTPS POST `/commands/{device_id}/request-access` (NT3).
+        """
+        verify_ssl: Any = self.ca_cert_path if (self.ca_cert_path and os.path.exists(self.ca_cert_path)) else False
+        if verify_ssl is False and self.server_url.startswith("https://"):
+            logger.warning(
+                f"[SyncClient] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt verify SSL."
+            )
+
+        url = f"{self.server_url}/commands/{self.device_id}/request-access"
+        headers = {
+            "X-Device-Id": str(self.device_id),
+            "X-Agent-Token": str(self.agent_token),
+        }
+
+        try:
+            with httpx.Client(verify=verify_ssl, timeout=10.0) as client:
+                response = client.post(url, json=request_payload, headers=headers)
+        except httpx.RequestError as exc:
+            logger.warning(f"[SyncClient] Không thể gửi yêu cầu xin thêm giờ/mở khóa: {exc}")
+            return {
+                "ok": False,
+                "error": f"Không thể kết nối máy chủ phụ huynh lúc này: {exc}",
+            }
+
+        if 200 <= response.status_code < 300:
+            try:
+                server_data = response.json()
+            except ValueError:
+                server_data = {"raw": response.text}
+            return {
+                "ok": True,
+                "message": "Đã gửi yêu cầu tới phụ huynh thành công.",
+                "server_response": server_data,
+            }
+
+        return {
+            "ok": False,
+            "error": f"Máy chủ từ chối yêu cầu (HTTP {response.status_code}): {response.text}",
+        }
+
+    def _build_ws_ssl_context(self, ws_url: str) -> Optional[ssl.SSLContext]:
+        """Tạo SSLContext ghim chứng chỉ gốc của Server (Certificate Pinning - F5)."""
+        if not ws_url.startswith("wss://"):
+            return None
+        if self.ca_cert_path and os.path.exists(self.ca_cert_path):
+            return ssl.create_default_context(cafile=self.ca_cert_path)
+        logger.warning(
+            f"[WS] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt xác thực chứng chỉ."
+        )
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+    def _build_ws_connect_kwargs(self, ws_url: str) -> Dict[str, Any]:
+        """
+        Tự động tương thích giữa `websockets>=14` (`additional_headers`)
+        và `websockets 12-13` (`extra_headers`).
+        """
+        headers = {
+            "X-Agent-Token": str(self.agent_token),
+            "X-Device-Id": str(self.device_id),
+        }
+        kwargs: Dict[str, Any] = {}
+        try:
+            params = inspect.signature(websockets.connect).parameters
+        except (TypeError, ValueError):
+            params = {}
+
+        if "additional_headers" in params:
+            kwargs["additional_headers"] = headers
+        else:
+            kwargs["extra_headers"] = headers
+
+        ssl_context = self._build_ws_ssl_context(ws_url)
+        if ssl_context is not None:
+            kwargs["ssl"] = ssl_context
+
+        return kwargs
+
+    def stop_websocket(self):
+        """Yêu cầu dừng vòng lặp WebSocket an toàn khi Service tắt."""
+        self._ws_stop_requested = True
+        ws = self._active_ws
+        loop = self._ws_loop
+        if ws is not None and loop is not None and loop.is_running():
+            try:
+                asyncio.run_coroutine_threadsafe(ws.close(), loop)
+            except Exception as exc:
+                logger.debug(f"[WS] Lỗi khi đóng socket WebSocket lúc dừng: {exc}")
+
     async def listen_websocket_commands(self):
         """
         TODO [SV2 - Tuần 3]: Kết nối WebSocket (`wss://.../commands/ws/{device_id}`) và tự động kết nối lại nếu đứt mạng.
@@ -180,4 +281,64 @@ class AgentSyncClient:
           5. Nếu mất kết nối mạng, chờ `await asyncio.sleep(5)` rồi tự động kết nối lại (Exponential Backoff).
         """
         # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        pass
+        self._ws_stop_requested = False
+        self._ws_loop = asyncio.get_running_loop()
+        ws_url = (
+            self.server_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+            + f"/commands/ws/{self.device_id}"
+        )
+
+        backoff = 2
+        while not self._ws_stop_requested:
+            try:
+                connect_kwargs = self._build_ws_connect_kwargs(ws_url)
+                async with websockets.connect(ws_url, **connect_kwargs) as ws:
+                    self._active_ws = ws
+                    backoff = 2
+                    logger.info(f"[WS] Đã kết nối kênh lệnh khẩn cấp tới {ws_url}")
+
+                    async for raw_msg in ws:
+                        if self._ws_stop_requested:
+                            break
+                        try:
+                            cmd_data = json.loads(raw_msg)
+                        except (TypeError, json.JSONDecodeError) as parse_err:
+                            logger.warning(f"[WS] Bỏ qua gói tin JSON không hợp lệ: {parse_err}")
+                            continue
+
+                        if not isinstance(cmd_data, dict):
+                            logger.warning("[WS] Bỏ qua gói tin không phải JSON object.")
+                            continue
+
+                        if self.policy_enforcer is not None and callable(
+                            getattr(self.policy_enforcer, "apply_emergency_command", None)
+                        ):
+                            await asyncio.to_thread(
+                                self.policy_enforcer.apply_emergency_command, cmd_data
+                            )
+                        elif cmd_data.get("command") == "RELOAD_POLICY":
+                            await asyncio.to_thread(self.send_heartbeat_once)
+
+                        ack_payload = {
+                            "ack": cmd_data.get("command"),
+                            "device_id": int(self.device_id),
+                            "received_at": datetime.utcnow().isoformat(),
+                        }
+                        await ws.send(json.dumps(ack_payload))
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                if self._ws_stop_requested:
+                    break
+                logger.warning(f"[WS] Mất kết nối ({exc}), thử nối lại sau {backoff}s...")
+                # Ngủ theo lát 0.5s để phản ứng nhanh khi Service gọi stop_websocket()
+                steps = max(1, int(backoff * 2))
+                for _ in range(steps):
+                    if self._ws_stop_requested:
+                        break
+                    await asyncio.sleep(0.5)
+                backoff = min(backoff * 2, 30)
+            finally:
+                self._active_ws = None
+
+        self._ws_loop = None
