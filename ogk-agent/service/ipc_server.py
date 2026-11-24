@@ -73,6 +73,8 @@ class LocalIPCServer:
         self._started_at: float = time.monotonic()
         self._running: bool = False
         self._server_sock: Optional[socket.socket] = None
+        self.policy_change_history: list = []
+        self._last_policy_snapshot: Optional[tuple] = None
         self.local_token: str = self._init_local_token()
 
     def _init_local_token(self) -> str:
@@ -103,6 +105,74 @@ class LocalIPCServer:
             return True
         return (now_mono - self.last_tray_ping) <= timeout
 
+    def _drain_pending_ui_notifications(self, enforcer) -> list:
+        """
+        Rút toàn bộ thông báo phản hồi từ phụ huynh (`pending_ui_notifications` do WebSocket đẩy vào
+        `PolicyEnforcer`) để chuyển sang `main_tray.py` hiển thị cho trẻ và lưu vào nhật ký minh bạch.
+        """
+        if enforcer is None:
+            return []
+        lock = getattr(enforcer, "_lock", None)
+        drained = []
+        if lock is not None:
+            with lock:
+                raw_queue = getattr(enforcer, "pending_ui_notifications", None)
+                if isinstance(raw_queue, list) and raw_queue:
+                    drained = list(raw_queue)
+                    raw_queue.clear()
+        else:
+            raw_queue = getattr(enforcer, "pending_ui_notifications", None)
+            if isinstance(raw_queue, list) and raw_queue:
+                drained = list(raw_queue)
+                raw_queue.clear()
+
+        now_str = datetime.now().strftime("%H:%M:%S %d/%m")
+        for item in drained:
+            if isinstance(item, dict):
+                action = str(item.get("title") or item.get("command") or "Phản hồi từ bố mẹ")
+                note = item.get("parent_note") or item.get("message") or ""
+                detail = str(note)
+            else:
+                action = "Thông báo từ bố mẹ"
+                detail = str(item)
+            self.policy_change_history.append(
+                {"time": now_str, "action": action, "detail": detail}
+            )
+
+        if len(self.policy_change_history) > 30:
+            self.policy_change_history = self.policy_change_history[-30:]
+        return drained
+
+    def _record_policy_snapshot_if_changed(self, policy: Dict[str, Any]) -> None:
+        """Ghi nhận nhật ký minh bạch hai chiều (NT5) mỗi khi phiên bản hoặc phút thưởng thay đổi."""
+        snapshot = (
+            int(policy.get("version", 1)),
+            int(policy.get("weekday_quota_minutes", 120)),
+            int(policy.get("weekend_quota_minutes", 180)),
+            int(policy.get("bonus_minutes_today", 0)),
+            bool(policy.get("is_emergency_locked", False)),
+        )
+        if self._last_policy_snapshot is None:
+            self._last_policy_snapshot = snapshot
+            return
+        if snapshot != self._last_policy_snapshot:
+            old_ver, _, _, old_bonus, old_lock = self._last_policy_snapshot
+            new_ver, wd_q, we_q, new_bonus, new_lock = snapshot
+            self._last_policy_snapshot = snapshot
+            now_str = datetime.now().strftime("%H:%M:%S %d/%m")
+            if new_bonus > old_bonus:
+                action = f"Bố mẹ cộng thêm +{new_bonus - old_bonus} phút"
+            elif new_lock != old_lock:
+                action = "Bố mẹ khóa máy khẩn cấp" if new_lock else "Bố mẹ mở khóa máy"
+            else:
+                action = f"Cập nhật quy tắc v{old_ver} -> v{new_ver}"
+            detail = f"Hạn mức {wd_q}p/{we_q}p, tổng thưởng hôm nay: +{new_bonus}p."
+            self.policy_change_history.append(
+                {"time": now_str, "action": action, "detail": detail}
+            )
+            if len(self.policy_change_history) > 30:
+                self.policy_change_history = self.policy_change_history[-30:]
+
     def _handle_get_status(self) -> Dict[str, Any]:
         """Xử lý action `GET_STATUS`: trả về số phút còn lại, cảnh báo mốc 10/5/1p, ân hạn và sự kiện chặn."""
         enforcer = self.policy_enforcer
@@ -111,6 +181,7 @@ class LocalIPCServer:
                 "ok": True,
                 "remaining_minutes": 0,
                 "used_minutes_today": 0,
+                "bonus_minutes_today": 0,
                 "policy_version": 0,
                 "is_emergency_locked": False,
                 "is_within_blocked_schedule": False,
@@ -120,22 +191,26 @@ class LocalIPCServer:
                 "active_warning": None,
                 "recent_blocked_events": [],
                 "latest_blocked_event": None,
+                "pending_ui_notifications": [],
                 "tray_ui_alive": self.is_tray_ui_alive(),
                 "enforcement_paused": False,
             }
 
         policy = dict(getattr(enforcer, "current_policy", None) or {})
+        self._record_policy_snapshot_if_changed(policy)
         remaining_minutes = enforcer.get_remaining_minutes_today()
         counter = getattr(enforcer, "counter", None)
         used_minutes_today = int(getattr(counter, "used_seconds_today", 0) // 60)
         is_blocked_schedule = enforcer.is_within_blocked_schedule(datetime.now())
         recent_events = list(getattr(enforcer, "recent_blocked_events", []) or [])
         latest_event = recent_events[-1] if recent_events else None
+        pending_notifications = self._drain_pending_ui_notifications(enforcer)
 
         return {
             "ok": True,
             "remaining_minutes": remaining_minutes,
             "used_minutes_today": used_minutes_today,
+            "bonus_minutes_today": int(policy.get("bonus_minutes_today", 0)),
             "policy_version": int(policy.get("version", 1)),
             "is_emergency_locked": bool(policy.get("is_emergency_locked", False)),
             "is_within_blocked_schedule": bool(is_blocked_schedule),
@@ -145,6 +220,7 @@ class LocalIPCServer:
             "active_warning": getattr(enforcer, "active_warning", None),
             "recent_blocked_events": recent_events,
             "latest_blocked_event": latest_event,
+            "pending_ui_notifications": pending_notifications,
             "tray_ui_alive": self.is_tray_ui_alive(),
             "enforcement_paused": bool(getattr(enforcer, "enforcement_paused", False)),
         }
@@ -153,6 +229,8 @@ class LocalIPCServer:
         """Xử lý action `GET_TRANSPARENCY_INFO`: cung cấp thông tin minh bạch cho Màn hình trẻ em."""
         enforcer = self.policy_enforcer
         policy = dict(getattr(enforcer, "current_policy", None) or {}) if enforcer else {}
+        if policy:
+            self._record_policy_snapshot_if_changed(policy)
         counter = getattr(enforcer, "counter", None) if enforcer else None
         used_minutes_today = int(getattr(counter, "used_seconds_today", 0) // 60)
         remaining_minutes = enforcer.get_remaining_minutes_today() if enforcer else 0
@@ -165,6 +243,17 @@ class LocalIPCServer:
 
         server_url = getattr(self.sync_client, "server_url", None) if self.sync_client else None
         device_id = getattr(self.sync_client, "device_id", None) if self.sync_client else None
+
+        permanent_allowlist = list(
+            getattr(
+                _shared_constants,
+                "PERMANENT_ALLOWLIST_DOMAINS",
+                ["tongdai111.vn", "baovetreem.gov.vn", "moet.gov.vn", "hcmus.edu.vn"],
+            )
+        )
+        for suffix in ("*.edu.vn", "*.gov.vn"):
+            if suffix not in permanent_allowlist:
+                permanent_allowlist.append(suffix)
 
         return {
             "ok": True,
@@ -191,6 +280,8 @@ class LocalIPCServer:
                 "dns_blacklist": list(policy.get("dns_blacklist", [])),
                 "safe_search_enabled": bool(policy.get("safe_search_enabled", True)),
             },
+            "permanent_allowlist_domains": permanent_allowlist,
+            "policy_change_history": list(self.policy_change_history),
             "privacy_commitment": (
                 "OpenGuard Kids hoạt động hoàn toàn minh bạch: hệ thống chỉ gửi thống kê tổng thời gian "
                 "sử dụng và tên ứng dụng/tên miền bị chặn về cho phụ huynh; KHÔNG chụp lén màn hình, "
