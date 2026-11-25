@@ -1,0 +1,88 @@
+{
+  "measured_at": "2026-11-25T15:35:06.192900Z",
+  "sample_size_per_metric": 30,
+  "environment": {
+    "os": "Windows 11 (10.0.26200)",
+    "python": "3.13.7",
+    "cpu_logical_cores": 16,
+    "total_ram_gb": 31.49
+  },
+  "metrics": {
+    "agent_cpu_idle_pct": {
+      "count": 30,
+      "min": 0.0,
+      "mean": 0.05,
+      "p50": 0.0,
+      "p95": 0.0,
+      "max": 1.62,
+      "stdev": 0.3
+    },
+    "agent_ram_idle_mb": {
+      "count": 30,
+      "min": 31.29,
+      "mean": 31.29,
+      "p50": 31.29,
+      "p95": 31.29,
+      "max": 31.29,
+      "stdev": 0.0
+    },
+    "agent_cpu_peak_pct": {
+      "count": 30,
+      "min": 3.23,
+      "mean": 6.69,
+      "p50": 6.47,
+      "p95": 9.02,
+      "max": 12.96,
+      "stdev": 1.94
+    },
+    "agent_ram_peak_mb": {
+      "count": 30,
+      "min": 31.39,
+      "mean": 31.76,
+      "p50": 31.75,
+      "p95": 31.94,
+      "max": 31.96,
+      "stdev": 0.13
+    },
+    "dns_without_agent_ms": {
+      "count": 30,
+      "min": 0.088,
+      "mean": 0.108,
+      "p50": 0.098,
+      "p95": 0.178,
+      "max": 0.195,
+      "stdev": 0.029
+    },
+    "dns_with_agent_forward_ms": {
+      "count": 30,
+      "min": 0.318,
+      "mean": 0.453,
+      "p50": 0.385,
+      "p95": 0.728,
+      "max": 0.918,
+      "stdev": 0.145
+    },
+    "dns_with_agent_intercept_ms": {
+      "count": 30,
+      "min": 0.207,
+      "mean": 0.308,
+      "p50": 0.342,
+      "p95": 0.417,
+      "max": 0.626,
+      "stdev": 0.093
+    },
+    "dns_proxy_overhead_ms": {
+      "delta_p50_ms": 0.287,
+      "delta_p95_ms": 0.55
+    },
+    "policy_dashboard_to_agent_ms": {
+      "count": 30,
+      "min": 98.17,
+      "mean": 108.29,
+      "p50": 103.55,
+      "p95": 127.16,
+      "max": 128.16,
+      "stdev": 9.81
+    }
+  }
+}

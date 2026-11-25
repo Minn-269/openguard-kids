@@ -1,8 +1,22 @@
 {
   "metadata": {
-    "description": "Danh mục 200 tên miền công khai, an toàn chia theo 6 nhóm phục vụ kiểm thử bộ lọc DNS OpenGuard Kids (F2 - Trang 7 & 12 PDF).",
-    "total_domains": 200,
+    "description": "Danh mục tên miền công khai, an toàn chia đủ 6 nhóm phân loại chuẩn F2 (giáo dục, giải trí, mạng xã hội, trò chơi, không phù hợp mô phỏng, chưa phân loại) kèm nhóm điểm cuối DoH và chính sách mặc định cho trẻ 6–11 tuổi.",
+    "total_domains": 220,
     "safety_notice": "Nhóm khong_phu_hop_mo_phong chỉ sử dụng hoàn toàn tên miền giả lập RFC 2606 (.example.com), không chứa bất kỳ tên miền độc hại/nhạy cảm thật nào."
+  },
+  "default_policy_6_11": {
+    "age_group": "6-11",
+    "weekday_quota_minutes": 90,
+    "weekend_quota_minutes": 150,
+    "safe_search_enabled": true,
+    "blocked_categories": [
+      "khong_phu_hop_mo_phong",
+      "mang_xa_hoi",
+      "doh_endpoints"
+    ],
+    "allowed_categories": [
+      "giao_duc"
+    ]
   },
   "categories": {
     "giao_duc": [
@@ -51,6 +65,8 @@
       "youtube.com",
       "youtu.be",
       "music.youtube.com",
+      "youtubekids.com",
+      "pbskids.org",
       "netflix.com",
       "spotify.com",
       "open.spotify.com",
@@ -80,9 +96,7 @@
       "deezer.com",
       "tidal.com",
       "pandora.com",
-      "apple.com",
-      "tv.apple.com",
-      "music.apple.com"
+      "tv.apple.com"
     ],
     "mang_xa_hoi": [
       "facebook.com",
@@ -189,6 +203,28 @@
       "phishing-test-sim-04.example.com",
       "phishing-test-sim-05.example.com",
       "scam-test-sim-01.example.com"
+    ],
+    "chua_phan_loai": [
+      "vnexpress.net",
+      "tuoitre.vn",
+      "thanhnien.vn",
+      "dantri.com.vn",
+      "vietnamnet.vn",
+      "baochinhphu.vn",
+      "thuvienphapluat.vn",
+      "nchmf.gov.vn",
+      "google.com.vn",
+      "bing.com",
+      "duckduckgo.com",
+      "github.com",
+      "gitlab.com",
+      "stackoverflow.com",
+      "pypi.org",
+      "microsoft.com",
+      "office.com",
+      "zoom.us",
+      "archive.org",
+      "unicef.org"
     ],
     "doh_endpoints": [
       "dns.google",

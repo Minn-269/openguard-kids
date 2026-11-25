@@ -174,7 +174,7 @@
 
 <script>
 function getAuthHeaders(includeJson = true) {
-    const headers = {};
+    const headers = { "X-Requested-With": "XMLHttpRequest" };
     if (includeJson) headers["Content-Type"] = "application/json";
     const token = localStorage.getItem("access_token");
     if (token) headers["Authorization"] = `Bearer ${token}`;

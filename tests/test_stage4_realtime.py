@@ -483,8 +483,12 @@ def main():
 
     print(f"OpenGuard Kids — Kiểm Thử Tự Động Giai Đoạn 4 & Đo Độ Trễ WebSocket ({https_url})")
 
+    shared_hmac_secret = os.environ.get("OGK_JWT_SECRET") or f"ogk_stage4_test_hmac_secret_{uuid.uuid4().hex}"
+    os.environ["OGK_JWT_SECRET"] = shared_hmac_secret
+
     env = os.environ.copy()
     env["PYTHONPATH"] = ROOT_DIR
+    env["OGK_JWT_SECRET"] = shared_hmac_secret
     env["OGK_HOST"] = "127.0.0.1"
     env["OGK_PORT"] = str(port)
     env["OGK_DB_URL"] = f"sqlite:///{db_file}"

@@ -1,7 +1,200 @@
 {% extends "base.html" %}
 {% block content %}
+<div id="statusBanner" class="status-banner" role="alert"></div>
+
 <div class="card">
-    <h2>Nhật ký Kiểm toán Minh bạch (Audit Log)</h2>
-    <!-- TODO [SV4 - Tuần 4]: Hiển thị bảng lịch sử thay đổi cấu hình và duyệt lệnh có nút chuyển trang -->
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
+        <h2 style="margin-bottom: 0;">📜 Nhật ký Kiểm toán Minh bạch (Audit Log — F4 &amp; NT5)</h2>
+        <a href="/reports-view" class="btn btn-outline btn-sm" style="text-decoration: none;">
+            ← Quay lại Báo cáo
+        </a>
+    </div>
+    <p class="section-desc">
+        Ghi nhận bất biến mọi thay đổi quy tắc: <strong>Ai thực hiện · Lúc nào · Từ IP nào · Cấu hình cũ &amp; mới</strong>. Con cũng xem được nhật ký này trên màn hình Minh bạch của máy tính (Nguyên tắc <strong>NT5</strong>).
+    </p>
+
+    <div class="device-bar">
+        <select id="auditDeviceSelect" class="form-select" aria-label="Lọc theo thiết bị" onchange="changeAuditPage(1)">
+            <option value="">Tất cả thiết bị của tôi</option>
+            {% if devices is defined and devices %}
+                {% for dev in devices %}
+                <option value="{{ dev.id }}">
+                    #{{ dev.id }} — {{ dev.child_name }} ({{ dev.device_name }})
+                </option>
+                {% endfor %}
+            {% endif %}
+        </select>
+
+        <select id="auditActionSelect" class="form-select" style="max-width: 210px;" aria-label="Lọc theo hành động" onchange="changeAuditPage(1)">
+            <option value="">Tất cả hành động</option>
+            <option value="UPDATE_POLICY">⚙️ Đổi chính sách (UPDATE_POLICY)</option>
+            <option value="ADD_BONUS_TIME">🎁 Thưởng thêm giờ (ADD_BONUS_TIME)</option>
+            <option value="EMERGENCY_LOCK">🔒 Khóa khẩn cấp (EMERGENCY_LOCK)</option>
+            <option value="EMERGENCY_UNLOCK">🔓 Mở khóa máy (EMERGENCY_UNLOCK)</option>
+            <option value="DECIDE_REQUEST_APPROVED">✅ Duyệt yêu cầu của con</option>
+            <option value="DECIDE_REQUEST_REJECTED">❌ Từ chối yêu cầu của con</option>
+            <option value="PURGE_CHILD_DATA">🗑️ Xóa dữ liệu của con</option>
+            <option value="PARENT_LOGIN">🔑 Đăng nhập phụ huynh</option>
+        </select>
+
+        <button type="button" class="btn btn-primary btn-sm" onclick="changeAuditPage(1)">
+            🔄 Làm mới
+        </button>
+    </div>
 </div>
+
+<div id="auditLogsContainer">
+    <div class="card" style="text-align: center; color: #64748b; padding: 24px;">
+        Đang tải nhật ký kiểm toán...
+    </div>
+</div>
+
+<!-- Thanh phân trang -->
+<div class="card" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+    <button type="button" id="prevPageBtn" class="btn btn-outline btn-sm" onclick="changeAuditPage(currentPage - 1)">
+        ◀ Trang trước
+    </button>
+    <span id="pageInfoText" style="font-size: 13px; font-weight: 600; color: #334155;">
+        Trang 1 / 1
+    </span>
+    <button type="button" id="nextPageBtn" class="btn btn-outline btn-sm" onclick="changeAuditPage(currentPage + 1)">
+        Trang sau ▶
+    </button>
+</div>
+
+<script>
+let currentPage = 1;
+const PAGE_SIZE = 15;
+
+function getAuthHeaders() {
+    const headers = { "X-Requested-With": "XMLHttpRequest" };
+    const token = localStorage.getItem("access_token");
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+}
+
+function escapeHtml(val) {
+    if (val === null || val === undefined) return "";
+    return String(val)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function formatAuditTime(isoStr) {
+    if (!isoStr) return "";
+    try {
+        const dt = new Date(isoStr.endsWith("Z") ? isoStr : `${isoStr}Z`);
+        if (Number.isNaN(dt.getTime())) return isoStr;
+        return dt.toLocaleString("vi-VN");
+    } catch (e) {
+        return isoStr;
+    }
+}
+
+function prettyJsonSnippet(rawStr) {
+    if (!rawStr) return "";
+    try {
+        const obj = JSON.parse(rawStr);
+        return JSON.stringify(obj, null, 2);
+    } catch (e) {
+        return String(rawStr);
+    }
+}
+
+async function changeAuditPage(targetPage) {
+    if (targetPage < 1) return;
+    currentPage = targetPage;
+
+    const devVal = document.getElementById("auditDeviceSelect").value;
+    const actVal = document.getElementById("auditActionSelect").value;
+    const params = new URLSearchParams({
+        page: String(currentPage),
+        page_size: String(PAGE_SIZE),
+    });
+    if (devVal) params.set("device_id", devVal);
+    if (actVal) params.set("action", actVal);
+
+    const container = document.getElementById("auditLogsContainer");
+    try {
+        const res = await fetch(`/audit?${params.toString()}`, {
+            method: "GET",
+            credentials: "same-origin",
+            headers: getAuthHeaders(),
+        });
+        if (res.status === 401) {
+            window.location.href = "/login";
+            return;
+        }
+        const data = await res.json();
+        const items = data.items || [];
+        const totalPages = data.total_pages || 1;
+        const total = data.total || 0;
+
+        document.getElementById("pageInfoText").textContent = `Trang ${data.page} / ${totalPages} (Tổng ${total} bản ghi)`;
+        document.getElementById("prevPageBtn").disabled = data.page <= 1;
+        document.getElementById("nextPageBtn").disabled = data.page >= totalPages;
+
+        if (items.length === 0) {
+            container.innerHTML = `
+                <div class="card" style="text-align: center; padding: 26px 16px; color: #64748b;">
+                    📭 Không tìm thấy bản ghi nhật ký nào phù hợp bộ lọc hiện tại.
+                </div>
+            `;
+            return;
+        }
+
+        container.innerHTML = items.map((item) => {
+            const hasDiff = Boolean(item.old_value || item.new_value);
+            const diffHtml = hasDiff ? `
+                <details style="margin-top: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; font-size: 12px;">
+                    <summary style="cursor: pointer; font-weight: 600; color: #1e40af;">
+                        🔍 Xem giá trị cũ (old_value) &amp; giá trị mới (new_value)
+                    </summary>
+                    <div class="form-row" style="margin-top: 8px;">
+                        <div>
+                            <div style="font-weight: 700; color: #991b1b; margin-bottom: 3px;">Giá trị cũ:</div>
+                            <pre style="white-space: pre-wrap; word-break: break-word; background: #fff5f5; padding: 8px; border-radius: 6px; font-size: 11px;">${escapeHtml(prettyJsonSnippet(item.old_value) || "(trống)")}</pre>
+                        </div>
+                        <div>
+                            <div style="font-weight: 700; color: #166534; margin-bottom: 3px;">Giá trị mới:</div>
+                            <pre style="white-space: pre-wrap; word-break: break-word; background: #f0fdf4; padding: 8px; border-radius: 6px; font-size: 11px;">${escapeHtml(prettyJsonSnippet(item.new_value) || "(trống)")}</pre>
+                        </div>
+                    </div>
+                </details>
+            ` : "";
+
+            return `
+                <div class="card" style="margin-bottom: 12px;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+                        <div>
+                            <span class="badge badge-version">${escapeHtml(item.action)}</span>
+                            ${item.device_id ? `<span class="badge badge-offline">Thiết bị #${item.device_id}</span>` : ""}
+                        </div>
+                        <span style="font-size: 12px; color: #64748b;">
+                            🕒 ${formatAuditTime(item.created_at)}
+                        </span>
+                    </div>
+                    <div style="font-size: 14px; font-weight: 600; color: #0f172a; margin-bottom: 4px;">
+                        ${escapeHtml(item.details)}
+                    </div>
+                    <div style="font-size: 12px; color: #475569;">
+                        👤 Thực hiện bởi: <strong>${escapeHtml(item.actor)}</strong>
+                        · 🌐 IP nguồn: <code>${escapeHtml(item.ip_address || "nội bộ")}</code>
+                    </div>
+                    ${diffHtml}
+                </div>
+            `;
+        }).join("");
+    } catch (err) {
+        container.innerHTML = `<div class="card" style="color: #dc2626;">Không thể tải Nhật ký kiểm toán: ${escapeHtml(String(err))}</div>`;
+    }
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    changeAuditPage(1);
+});
+</script>
 {% endblock %}

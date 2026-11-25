@@ -1,6 +1,6 @@
 """
 FILE: shared/schemas.py
-PHỤ TRÁCH: Văn Quân - Giai đoạn 3
+PHỤ TRÁCH: Văn Quân - Giai đoạn 3 & Giai đoạn 5
 Định nghĩa cấu trúc gói tin JSON (Pydantic Schemas) trao đổi qua HTTPS REST API và WebSocket.
 """
 from datetime import datetime
@@ -15,7 +15,7 @@ class TimeSlot(BaseModel):
 
 
 class PolicyPayload(BaseModel):
-    """Cấu trúc chính sách (Policy) đồng bộ từ Server xuống Agent."""
+    """Cấu trúc chính sách (Policy) đồng bộ từ Server xuống Agent (giữ nguyên tập trường ký HMAC-SHA256)."""
     version: int = Field(1, description="Số phiên bản của chính sách để Agent kiểm tra cập nhật")
     weekday_quota_minutes: int = Field(120, ge=0, le=1440, description="Hạn mức ngày thường (phút)")
     weekend_quota_minutes: int = Field(180, ge=0, le=1440, description="Hạn mức cuối tuần (phút)")
@@ -52,21 +52,27 @@ class PolicyPayload(BaseModel):
 
 
 class AgentEventItem(BaseModel):
-    """Một sự kiện ghi nhận trên máy trẻ (chặn app, chặn web, hoặc thống kê thời gian)."""
+    """
+    Một sự kiện ghi nhận trên máy trẻ (tương thích lược đồ tối thiểu dữ liệu F3:
+    ts/occurred_at, device_id, child_id, type/event_type, subject/target_name, duration_sec, policy_id).
+    """
     idempotency_key: str = Field(
         ...,
         description="UUID duy nhất chống trùng lặp khi gửi bù sự kiện offline"
     )
     event_type: str
-    target_name: str = Field(..., description="Tên file .exe hoặc tên miền bị chặn / đang dùng")
+    target_name: str = Field(..., description="Tên file .exe hoặc tên miền cấp hai (không lưu URL đầy đủ)")
     reason: str = Field(..., description="Lý do chặn hiển thị minh bạch cho trẻ")
     duration_seconds: int = Field(0, description="Thời lượng sử dụng (nếu là bản ghi thống kê)")
     occurred_at: datetime
+    child_id: Optional[int] = Field(None, description="ID hồ sơ trẻ")
+    policy_id: Optional[int] = Field(None, description="ID chính sách áp dụng tại thời điểm ghi nhận")
 
 
 class HeartbeatRequest(BaseModel):
     """Gói tin Agent gửi lên Server mỗi 60 giây qua HTTPS POST /events/heartbeat."""
     device_id: int
+    child_id: Optional[int] = Field(None, description="ID hồ sơ trẻ (1 phụ huynh : n trẻ : m thiết bị)")
     current_policy_version: int
     used_minutes_today: int
     active_app: Optional[str] = None
@@ -89,7 +95,10 @@ class AccessRequestCreate(BaseModel):
 
 
 class EmergencyCommandPayload(BaseModel):
-    """Gói tin đẩy qua WebSocket từ Server xuống Agent trong vòng < 2 giây."""
-    command: str = Field(..., description="LOCK_NOW | UNLOCK_NOW | ADD_TIME | RELOAD_POLICY | REQUEST_DECISION")
+    """Gói tin đẩy qua WebSocket từ Server xuống Agent trong vòng < 5 giây."""
+    command: str = Field(
+        ...,
+        description="LOCK_NOW | UNLOCK_NOW | ADD_TIME | RELOAD_POLICY | REQUEST_DECISION | PURGE_CACHE"
+    )
     params: Dict[str, Any] = Field(default_factory=dict)
     issued_at: datetime = Field(default_factory=datetime.utcnow)
