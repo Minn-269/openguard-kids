@@ -28,7 +28,11 @@ from models.event import Event
 from models.parent import Parent
 from models.policy import Policy
 from services.audit_service import record_audit_log
+from services.ws_manager import ws_manager
+from shared import constants as _shared_constants
 from shared.schemas import AgentEventItem, HeartbeatRequest, HeartbeatResponse
+
+CMD_PURGE_CACHE = getattr(_shared_constants, "CMD_PURGE_CACHE", "PURGE_CACHE")
 
 router = APIRouter()
 
@@ -147,6 +151,19 @@ def receive_agent_heartbeat(
 
     now_utc = datetime.utcnow()
 
+    # Kiểm tra trạng thái thu hồi hoặc hết hạn 15 phút của Access Token (F5 Trang 9)
+    if getattr(device, "token_revoked_at", None) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Thiết bị đã bị thu hồi quyền kết nối.",
+        )
+    token_exp = getattr(device, "access_token_expires_at", None)
+    if token_exp is not None and now_utc > token_exp:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Access token của thiết bị đã hết hạn 15 phút, cần gọi /enroll/refresh.",
+        )
+
     # Bước 1: Cập nhật trạng thái Online & thời lượng đã dùng trong ngày của thiết bị
     device.used_minutes_today = max(0, int(payload.used_minutes_today))
     device.last_heartbeat_at = now_utc
@@ -208,7 +225,7 @@ def receive_agent_heartbeat(
 
 
 @router.delete("/{device_id}/purge")
-def purge_device_events(
+async def purge_device_events(
     device_id: int,
     request: Request,
     parent: Parent = Depends(get_current_parent),
@@ -216,8 +233,8 @@ def purge_device_events(
 ):
     """
     Nút 'Xóa toàn bộ dữ liệu của con tôi' (F3 - Trang 8):
-    Xác thực quyền sở hữu của phụ huynh (chống IDOR), xóa toàn bộ sự kiện của thiết bị trong DB
-    và ghi nhận hành động `PURGE_CHILD_DATA` vào bảng `audit_logs`.
+    Xác thực quyền sở hữu của phụ huynh (chống IDOR), xóa toàn bộ sự kiện của thiết bị trên Server,
+    đồng thời đẩy lệnh `CMD_PURGE_CACHE` qua WebSocket xuống Agent để xóa sạch bộ đệm cục bộ.
     """
     device = db.query(Device).filter(Device.id == device_id).first()
     if device is None:
@@ -238,12 +255,40 @@ def purge_device_events(
     )
     db.commit()
 
+    agent_cache_purged = False
+    cmd_params = {"purged_at": datetime.utcnow().isoformat()}
+    try:
+        agent_cache_purged = bool(
+            await ws_manager.send_command(
+                device_id,
+                CMD_PURGE_CACHE,
+                cmd_params,
+            )
+        )
+        if not agent_cache_purged:
+            active_ws = getattr(ws_manager, "active_connections", {}).get(device_id)
+            if active_ws is not None:
+                await active_ws.send_json(
+                    {
+                        "command": CMD_PURGE_CACHE,
+                        "params": cmd_params,
+                        "issued_at": datetime.utcnow().isoformat(),
+                    }
+                )
+                agent_cache_purged = True
+    except Exception:
+        ws_manager.disconnect(device_id)
+        agent_cache_purged = False
+
     client_ip = request.client.host if request.client else None
     _record_events_audit(
         db=db,
         actor=f"Parent:{parent.username}",
         action="PURGE_CHILD_DATA",
-        details=f"Phụ huynh xóa toàn bộ {deleted_count} sự kiện của thiết bị '{device.child_name}' (ID={device_id})",
+        details=(
+            f"Phụ huynh xóa toàn bộ {deleted_count} sự kiện của thiết bị '{device.child_name}' "
+            f"(ID={device_id}, agent_ws_purged={agent_cache_purged})"
+        ),
         device_id=device.id,
         ip_address=client_ip,
         old_value=f"events_count={deleted_count}",
@@ -254,7 +299,8 @@ def purge_device_events(
         "ok": True,
         "device_id": device_id,
         "deleted_events": deleted_count,
-        "message": f"Đã xóa toàn bộ {deleted_count} bản ghi sự kiện của thiết bị.",
+        "agent_cache_purged": agent_cache_purged,
+        "message": f"Đã xóa toàn bộ {deleted_count} bản ghi sự kiện trên máy chủ và gửi lệnh xóa bộ đệm xuống thiết bị.",
     }
 
 

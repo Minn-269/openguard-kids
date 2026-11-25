@@ -3,6 +3,7 @@ FILE: ogk-agent/service/dns_proxy.py
 PHỤ TRÁCH: Sinh viên 2 (Network Lead) - Tuần 2
 MỤC TIÊU: Xây dựng máy chủ DNS Proxy cục bộ lắng nghe ở cổng UDP 127.0.0.1:53 để lọc tên miền.
 """
+import json
 import logging
 import os
 import socket
@@ -10,7 +11,7 @@ import sys
 import threading
 import time
 from typing import List, Callable, Dict, Optional
-from dnslib import DNSRecord, DNSHeader, RR, A, QTYPE
+from dnslib import DNSRecord, DNSHeader, RR, A, QTYPE, RCODE
 
 # Đảm bảo import được gói `shared` bất kể chạy từ thư mục nào
 _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -37,6 +38,50 @@ SAFESEARCH_RECORDS: Dict[str, str] = {
     "www.bing.com": "204.79.197.220",
 }
 
+# Tên miền Canary của trình duyệt/hệ điều hành dùng để dò xem mạng có cho phép bật DoH / Private Relay không:
+# Trả mã `RCODE.NXDOMAIN` báo hiệu trình duyệt tự động tắt DoH và dùng DNS cục bộ (F2 - Trang 7 PDF).
+DOH_CANARY_DOMAINS = (
+    "use-application-dns.net",
+    "mask.icloud.com",
+    "mask-h2.icloud.com",
+)
+
+_FALLBACK_DOH_ENDPOINTS = [
+    "dns.google",
+    "dns.google.com",
+    "dns64.dns.google",
+    "cloudflare-dns.com",
+    "mozilla.cloudflare-dns.com",
+    "one.one.one.one",
+    "1dot1dot1dot1.cloudflare-dns.com",
+    "dns.quad9.net",
+    "dns.adguard-dns.com",
+    "doh.opendns.com",
+    "dns.nextdns.io",
+    "doh.cleanbrowsing.org",
+    "doh.mullvad.net",
+    "dns.controld.com",
+]
+
+
+def _load_default_doh_endpoints() -> List[str]:
+    """Đọc danh sách điểm cuối DoH từ `shared/domain_categories_200.json` (hoặc danh sách mặc định)."""
+    cat_path = os.path.join(_ROOT_DIR, "shared", "domain_categories_200.json")
+    try:
+        if os.path.exists(cat_path):
+            with open(cat_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            doh_list = (data.get("categories") or {}).get("doh_endpoints") or []
+            cleaned = [str(d).strip().lower().strip(".") for d in doh_list if d]
+            if cleaned:
+                return cleaned
+    except (OSError, json.JSONDecodeError):
+        pass
+    return list(_FALLBACK_DOH_ENDPOINTS)
+
+
+DEFAULT_DOH_ENDPOINTS: List[str] = _load_default_doh_endpoints()
+
 logger = logging.getLogger("OGKDNSProxy")
 
 
@@ -59,6 +104,7 @@ class LocalDNSProxy:
         upstream_port: int = 53,
         on_domain_blocked: Callable[[str, str], None] = None,
         safe_search_enabled: bool = True,
+        block_doh_enabled: bool = True,
     ):
         self.listen_host = listen_host
         self.listen_port = listen_port
@@ -66,6 +112,8 @@ class LocalDNSProxy:
         self.upstream_port = upstream_port
         self.on_domain_blocked = on_domain_blocked
         self.safe_search_enabled: bool = bool(safe_search_enabled)
+        self.block_doh_enabled: bool = bool(block_doh_enabled)
+        self.doh_endpoints: List[str] = list(DEFAULT_DOH_ENDPOINTS)
         self.blocked_domains: List[str] = []
         self._running = False
         self._last_blocked_time: Dict[str, float] = {}
@@ -82,6 +130,20 @@ class LocalDNSProxy:
     def set_safe_search(self, enabled: bool):
         """Bật/tắt chế độ cưỡng chế SafeSearch cho công cụ tìm kiếm (Google, Bing)."""
         self.safe_search_enabled = bool(enabled)
+
+    def set_block_doh(self, enabled: bool):
+        """Bật/tắt chế độ đối phó DNS-over-HTTPS (chặn DoH endpoints & trả NXDOMAIN cho Canary)."""
+        self.block_doh_enabled = bool(enabled)
+
+    def _is_doh_canary_domain(self, domain: str) -> bool:
+        """Kiểm tra tên miền có phải là Canary Domain dò DoH / Private Relay hay không."""
+        clean = domain.strip().lower().rstrip(".")
+        if not clean:
+            return False
+        for canary in DOH_CANARY_DOMAINS:
+            if clean == canary or clean.endswith("." + canary):
+                return True
+        return False
 
     def _is_permanently_allowed(self, domain: str) -> bool:
         """
@@ -108,7 +170,7 @@ class LocalDNSProxy:
         return False
 
     def _find_matched_blocked_domain(self, qname: str) -> Optional[str]:
-        """Tìm tên miền gốc trong `self.blocked_domains` khớp với `qname`."""
+        """Tìm tên miền gốc trong `self.blocked_domains` (hoặc `doh_endpoints`) khớp với `qname`."""
         domain = qname.strip().lower().rstrip(".")
         if not domain:
             return None
@@ -118,6 +180,10 @@ class LocalDNSProxy:
         for blocked in self.blocked_domains:
             if domain == blocked or domain.endswith("." + blocked):
                 return blocked
+        if self.block_doh_enabled:
+            for doh_host in self.doh_endpoints:
+                if domain == doh_host or domain.endswith("." + doh_host):
+                    return doh_host
         return None
 
     def _is_domain_blocked(self, qname: str) -> bool:
@@ -171,6 +237,14 @@ class LocalDNSProxy:
             qname = str(request.q.qname)
             clean_domain = qname.strip().lower().rstrip(".")
 
+            # 1. Đối phó DNS-over-HTTPS (F2 - Trang 7): Trả NXDOMAIN cho tên miền Canary của trình duyệt
+            if self.block_doh_enabled and self._is_doh_canary_domain(clean_domain):
+                reply = request.reply()
+                reply.header.rcode = RCODE.NXDOMAIN
+                sock.sendto(reply.pack(), client_addr)
+                return
+
+            # 2. Kiểm tra danh sách chặn (bao gồm cả điểm cuối DoH phổ biến khi `block_doh_enabled=True`)
             if self._is_domain_blocked(qname):
                 reply = request.reply()
                 if request.q.qtype == QTYPE.A:
@@ -179,14 +253,22 @@ class LocalDNSProxy:
                     )
                 sock.sendto(reply.pack(), client_addr)
 
-                if self.on_domain_blocked and self._should_trigger_callback(clean_domain):
+                # Không bật popup làm phiền trẻ đối với các truy vấn ngầm tới máy chủ DoH của trình duyệt
+                is_doh_probe = self.block_doh_enabled and any(
+                    clean_domain == d or clean_domain.endswith("." + d)
+                    for d in self.doh_endpoints
+                ) and not any(
+                    clean_domain == b or clean_domain.endswith("." + b)
+                    for b in self.blocked_domains
+                )
+                if not is_doh_probe and self.on_domain_blocked and self._should_trigger_callback(clean_domain):
                     self.on_domain_blocked(
                         clean_domain,
                         "Trang web bị giới hạn theo chính sách của phụ huynh",
                     )
                 return
 
-            # Cưỡng chế SafeSearch cho công cụ tìm kiếm (F2 - Trang 7 PDF)
+            # 3. Cưỡng chế SafeSearch cho công cụ tìm kiếm (F2 - Trang 7 PDF)
             if self.safe_search_enabled and clean_domain in SAFESEARCH_RECORDS:
                 reply = request.reply()
                 if request.q.qtype == QTYPE.A:

@@ -40,6 +40,7 @@ CMD_UNLOCK_NOW = getattr(_shared_constants, "CMD_UNLOCK_NOW", "UNLOCK_NOW")
 CMD_ADD_TIME = getattr(_shared_constants, "CMD_ADD_TIME", "ADD_TIME")
 CMD_RELOAD_POLICY = getattr(_shared_constants, "CMD_RELOAD_POLICY", "RELOAD_POLICY")
 CMD_REQUEST_DECISION = getattr(_shared_constants, "CMD_REQUEST_DECISION", "REQUEST_DECISION")
+CMD_PURGE_CACHE = getattr(_shared_constants, "CMD_PURGE_CACHE", "PURGE_CACHE")
 
 DEFAULT_POLICY_HMAC_SECRET = "CHANGE_ME_IN_PRODUCTION_SUPER_SECRET_KEY"
 DEFAULT_POLICY_MAX_OFFLINE_DAYS = 7
@@ -792,5 +793,52 @@ class PolicyEnforcer:
                 "status": decision_status,
             }
 
+        if command == CMD_PURGE_CACHE:
+            purged_count = self._purge_local_event_cache()
+            self.push_ui_notification(
+                notif_type="DATA_PURGED",
+                title="Bố mẹ đã xóa lịch sử hoạt động",
+                message=(
+                    "Toàn bộ bộ đệm sự kiện và lịch sử chặn cục bộ trên máy đã được xóa sạch "
+                    "theo yêu cầu 'Xóa toàn bộ dữ liệu của con tôi' từ bố mẹ."
+                ),
+                extra={"purged_events": purged_count},
+            )
+            logger.info(
+                f"[EmergencyCmd] Thực thi PURGE_CACHE thành công (đã xóa {purged_count} sự kiện cục bộ)."
+            )
+            return {
+                "ok": True,
+                "command": command,
+                "handled": True,
+                "purged_events": purged_count,
+            }
+
         logger.warning(f"[EmergencyCmd] Không nhận diện được lệnh WebSocket: '{command}'")
         return {"ok": False, "command": command, "handled": False}
+
+    def _purge_local_event_cache(self) -> int:
+        """
+        Xóa sạch hàng đợi sự kiện ngoại tuyến (`offline_events_queue`) trong `LocalCacheDB`
+        và danh sách lịch sử chặn gần đây (`recent_blocked_events`) khi phụ huynh bấm nút Purge (F3).
+        """
+        purged_total = 0
+        if (
+            self.local_cache is not None
+            and hasattr(self.local_cache, "pop_pending_events")
+            and hasattr(self.local_cache, "delete_events_by_ids")
+        ):
+            for _ in range(100):
+                rows = self.local_cache.pop_pending_events(limit=500)
+                if not rows:
+                    break
+                ids = [int(r["id"]) for r in rows if isinstance(r, dict) and r.get("id") is not None]
+                if not ids:
+                    break
+                self.local_cache.delete_events_by_ids(ids)
+                purged_total += len(ids)
+
+        with self._lock:
+            self.recent_blocked_events.clear()
+
+        return purged_total
