@@ -376,13 +376,120 @@ class LocalIPCServer:
                 "error": f"Không thể kết nối máy chủ phụ huynh lúc này: {exc}",
             }
 
+    def _handle_get_nt5_server_data(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Xử lý action `GET_NT5_SERVER_DATA` (Nguyên tắc NT5 - Minh bạch hai chiều):
+        Windows Service (quyền SYSTEM, đang giữ `agent_token`) gọi thay cho Tray UI (Standard User)
+        hai endpoint chỉ đọc `child-view` trên OGK-Server:
+          1. `GET /reports/{device_id}/summary`: bộ số liệu thống kê 7 ngày, Top 10 app/web.
+          2. `GET /audit?device_id={device_id}&page=...&page_size=...`: nhật ký thay đổi luật của bố mẹ.
+        Nhờ đó trẻ xem được đúng 100% số liệu & lịch sử như phụ huynh mà không cần lộ `agent_token`.
+        """
+        if self.sync_client is None:
+            return {
+                "ok": True,
+                "online": False,
+                "report_summary": None,
+                "audit_logs": [],
+                "error": "Thiết bị đang ở chế độ cục bộ (chưa ghép nối với máy chủ phụ huynh).",
+            }
+
+        try:
+            page = max(1, int(payload.get("page", 1)))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = min(100, max(1, int(payload.get("page_size", 25))))
+        except (TypeError, ValueError):
+            page_size = 25
+
+        server_url = str(getattr(self.sync_client, "server_url", "") or "").rstrip("/")
+        device_id = getattr(self.sync_client, "device_id", None)
+        agent_token = str(getattr(self.sync_client, "agent_token", "") or "")
+        if not server_url or device_id is None or not agent_token:
+            return {
+                "ok": True,
+                "online": False,
+                "report_summary": None,
+                "audit_logs": [],
+                "error": "Thiếu thông tin kết nối máy chủ trong SyncClient.",
+            }
+
+        ca_cert = getattr(self.sync_client, "ca_cert_path", None)
+        verify_ssl: Any = ca_cert if (ca_cert and os.path.exists(ca_cert)) else False
+        headers = {
+            "X-Device-Id": str(device_id),
+            "X-Agent-Token": agent_token,
+        }
+
+        report_summary: Optional[Dict[str, Any]] = None
+        audit_logs: list = []
+        errors: list = []
+        reached_server = False
+
+        try:
+            import httpx
+
+            with httpx.Client(verify=verify_ssl, timeout=4.0) as client:
+                # 1. Lấy báo cáo tổng hợp giống hệt trên Dashboard phụ huynh
+                try:
+                    r_rep = client.get(
+                        f"{server_url}/reports/{device_id}/summary",
+                        headers=headers,
+                    )
+                    if r_rep.status_code == 200:
+                        reached_server = True
+                        parsed_rep = r_rep.json()
+                        if isinstance(parsed_rep, dict):
+                            report_summary = parsed_rep
+                    else:
+                        errors.append(f"Báo cáo: HTTP {r_rep.status_code}")
+                except Exception as exc:
+                    errors.append(f"Báo cáo: {exc}")
+
+                # 2. Lấy nhật ký kiểm toán thay đổi luật cho đúng thiết bị này
+                try:
+                    r_aud = client.get(
+                        f"{server_url}/audit",
+                        params={
+                            "device_id": int(device_id),
+                            "page": page,
+                            "page_size": page_size,
+                        },
+                        headers=headers,
+                    )
+                    if r_aud.status_code == 200:
+                        reached_server = True
+                        parsed_aud = r_aud.json()
+                        if isinstance(parsed_aud, dict) and isinstance(parsed_aud.get("items"), list):
+                            audit_logs = parsed_aud["items"]
+                        elif isinstance(parsed_aud, list):
+                            audit_logs = parsed_aud
+                    else:
+                        errors.append(f"Audit Log: HTTP {r_aud.status_code}")
+                except Exception as exc:
+                    errors.append(f"Audit Log: {exc}")
+        except Exception as exc:
+            errors.append(str(exc))
+
+        return {
+            "ok": True,
+            "online": reached_server,
+            "device_id": device_id,
+            "report_summary": report_summary,
+            "audit_logs": audit_logs,
+            "synced_at": datetime.now().isoformat(timespec="seconds") if reached_server else None,
+            "error": "; ".join(errors) if errors else None,
+        }
+
     def handle_client_request(self, raw_message: str) -> str:
         """
         Xử lý chuỗi JSON yêu cầu từ Tray UI gửi sang:
           1. Kiểm tra định dạng JSON hợp lệ.
           2. Xác thực `req.get("token") == self.local_token` (trả lỗi `"Invalid IPC Token"` nếu sai).
           3. Cập nhật mốc `self.last_tray_ping = time.monotonic()` (nhịp tim chống lạm dụng F5).
-          4. Định tuyến tới 3 action: `GET_STATUS`, `GET_TRANSPARENCY_INFO`, `SUBMIT_ACCESS_REQUEST`.
+          4. Định tuyến tới 4 action: `GET_STATUS`, `GET_TRANSPARENCY_INFO`,
+             `SUBMIT_ACCESS_REQUEST`, và `GET_NT5_SERVER_DATA`.
         """
         try:
             req = json.loads(raw_message)
@@ -410,6 +517,8 @@ class LocalIPCServer:
             result = self._handle_get_transparency_info()
         elif action == "SUBMIT_ACCESS_REQUEST":
             result = self._handle_submit_access_request(payload)
+        elif action == "GET_NT5_SERVER_DATA":
+            result = self._handle_get_nt5_server_data(payload)
         else:
             result = {"ok": False, "error": f"Unknown IPC action: {action}"}
 
