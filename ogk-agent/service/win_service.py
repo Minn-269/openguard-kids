@@ -52,6 +52,7 @@ try:
         DEFAULT_IPC_PORT,
         EVENT_APP_BLOCKED,
         EVENT_WEB_BLOCKED,
+        EVENT_WEB_WARNING,
         HEARTBEAT_INTERVAL_SECONDS,
     )
 except ImportError:
@@ -61,6 +62,7 @@ except ImportError:
     DEFAULT_IPC_PORT = 49152
     EVENT_APP_BLOCKED = "APP_BLOCKED"
     EVENT_WEB_BLOCKED = "WEB_BLOCKED"
+    EVENT_WEB_WARNING = "WEB_WARNING"
     HEARTBEAT_INTERVAL_SECONDS = 60
 
 try:
@@ -168,12 +170,20 @@ class OGKServiceRunner:
             )
 
     def _on_domain_blocked(self, domain: str, reason: str):
-        """Callback khi LocalDNSProxy chặn một tên miền nằm trong danh sách đen."""
-        clean_domain = (domain or "").strip().lower().rstrip(".")
-        logger.warning(f"[WEB BLOCKED] Đã chặn tên miền '{clean_domain}': {reason}")
+        self._record_web_event(EVENT_WEB_BLOCKED, domain, reason)
+
+    def _on_domain_warning(self, domain: str, reason: str):
+        self._record_web_event(EVENT_WEB_WARNING, domain, reason)
+
+    def _record_web_event(self, event_type: str, domain: str, reason: str):
+        # NT2: keep no more than three DNS labels in logs, IPC and synced events.
+        labels = domain.lower().rstrip(".").split(".")
+        clean_domain = ".".join(labels[-3:])
+        if len(labels) > 3:
+            reason += " (tên miền đã rút gọn)"
         if self.policy_enforcer is not None:
             self.policy_enforcer.record_violation_event(
-                event_type=EVENT_WEB_BLOCKED,
+                event_type=event_type,
                 target_name=clean_domain,
                 reason=reason,
                 duration_seconds=0,
@@ -249,6 +259,8 @@ class OGKServiceRunner:
             listen_host=DEFAULT_DNS_PROXY_HOST,
             listen_port=self.dns_port,
             on_domain_blocked=self._on_domain_blocked,
+            on_domain_warning=self._on_domain_warning,
+            feed_directory=os.path.join(os.path.dirname(self.db_path), "web-feeds"),
         )
 
         # 5. Bộ não PolicyEnforcer (sẽ gắn `ipc_server` và `sync_client` ngay sau khi khởi tạo)

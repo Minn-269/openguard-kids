@@ -167,6 +167,7 @@ def receive_agent_heartbeat(
     # Bước 1: Cập nhật trạng thái Online & thời lượng đã dùng trong ngày của thiết bị
     device.used_minutes_today = max(0, int(payload.used_minutes_today))
     device.last_heartbeat_at = now_utc
+    device.feed_status_json = payload.feed_status.model_dump(exclude_none=True) if payload.feed_status else None
 
     # Bước 2: Lưu lô sự kiện có kiểm tra `idempotency_key` chống trùng và cắt URL (NT2)
     seen_keys = set()
@@ -309,6 +310,7 @@ def list_device_events(
     device_id: int,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
+    web_only: bool = False,
     parent: Parent = Depends(get_current_parent),
     db: Session = Depends(get_db),
 ):
@@ -332,6 +334,8 @@ def list_device_events(
         )
 
     query = db.query(Event).filter(Event.device_id == device_id)
+    if web_only:
+        query = query.filter(Event.event_type.in_(("WEB_BLOCKED", "WEB_WARNING", "blocked_domain")))
     total = query.count()
     rows = (
         query.order_by(Event.occurred_at.desc(), Event.id.desc())
@@ -356,6 +360,7 @@ def list_device_events(
     return {
         "device_id": device_id,
         "total": total,
+        "feed_status": device.feed_status_json,
         "page": page,
         "page_size": page_size,
         "items": items,

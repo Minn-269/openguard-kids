@@ -1,200 +1,143 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block content %}
-<div id="statusBanner" class="status-banner" role="alert"></div>
-
-<div class="card">
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
-        <h2 style="margin-bottom: 0;">📜 Nhật ký Kiểm toán Minh bạch (Audit Log — F4 &amp; NT5)</h2>
-        <a href="/reports-view" class="btn btn-outline btn-sm" style="text-decoration: none;">
-            ← Quay lại Báo cáo
-        </a>
+<header class="page-header">
+    {{ studio.object('journal') }}
+    <div>
+        <h1 class="page-title">Nhật ký kiểm toán</h1>
+        <p class="page-subtitle">Bạn và con có thể xem ai đã thay đổi quy tắc và thời điểm thay đổi.</p>
     </div>
-    <p class="section-desc">
-        Ghi nhận bất biến mọi thay đổi quy tắc: <strong>Ai thực hiện · Lúc nào · Từ IP nào · Cấu hình cũ &amp; mới</strong>. Con cũng xem được nhật ký này trên màn hình Minh bạch của máy tính (Nguyên tắc <strong>NT5</strong>).
-    </p>
-
-    <div class="device-bar">
+    <a href="/reports-view" class="btn btn-outline" aria-label="Báo cáo sử dụng">{{ icon('chart') }}<span class="desktop-label">Báo cáo</span></a>
+</header>
+<div class="toolbar audit-tools">
+    <div class="toolbar-group">
         <select id="auditDeviceSelect" class="form-select" aria-label="Lọc theo thiết bị" onchange="changeAuditPage(1)">
-            <option value="">Tất cả thiết bị của tôi</option>
-            {% if devices is defined and devices %}
-                {% for dev in devices %}
-                <option value="{{ dev.id }}">
-                    #{{ dev.id }} — {{ dev.child_name }} ({{ dev.device_name }})
-                </option>
-                {% endfor %}
-            {% endif %}
+            <option value="">Tất cả thiết bị</option>
+            {% for dev in devices %}
+            <option value="{{ dev.id }}">{{ dev.child_name }} · {{ dev.device_name }}</option>
+            {% endfor %}
         </select>
-
-        <select id="auditActionSelect" class="form-select" style="max-width: 210px;" aria-label="Lọc theo hành động" onchange="changeAuditPage(1)">
+        <select id="auditActionSelect" class="form-select" aria-label="Lọc theo hành động" onchange="changeAuditPage(1)">
             <option value="">Tất cả hành động</option>
-            <option value="UPDATE_POLICY">⚙️ Đổi chính sách (UPDATE_POLICY)</option>
-            <option value="ADD_BONUS_TIME">🎁 Thưởng thêm giờ (ADD_BONUS_TIME)</option>
-            <option value="EMERGENCY_LOCK">🔒 Khóa khẩn cấp (EMERGENCY_LOCK)</option>
-            <option value="EMERGENCY_UNLOCK">🔓 Mở khóa máy (EMERGENCY_UNLOCK)</option>
-            <option value="DECIDE_REQUEST_APPROVED">✅ Duyệt yêu cầu của con</option>
-            <option value="DECIDE_REQUEST_REJECTED">❌ Từ chối yêu cầu của con</option>
-            <option value="PURGE_CHILD_DATA">🗑️ Xóa dữ liệu của con</option>
-            <option value="PARENT_LOGIN">🔑 Đăng nhập phụ huynh</option>
+            {% for action, label in [
+                ('UPDATE_POLICY', 'Đổi chính sách'), ('ADD_BONUS_TIME', 'Thưởng thêm giờ'),
+                ('CREATE_ENROLL_CODE', 'Tạo mã ghép nối'), ('ENROLL_VERIFIED', 'Ghép nối thiết bị'),
+                ('CREATE_ACCESS_REQUEST', 'Gửi yêu cầu'), ('DECIDE_REQUEST_APPROVED', 'Duyệt yêu cầu'),
+                ('DECIDE_REQUEST_REJECTED', 'Từ chối yêu cầu'), ('EMERGENCY_LOCK', 'Khóa khẩn cấp'),
+                ('EMERGENCY_UNLOCK', 'Mở khóa máy'), ('PURGE_CHILD_DATA', 'Xóa dữ liệu'),
+                ('PARENT_REGISTER', 'Tạo tài khoản'), ('PARENT_LOGIN', 'Đăng nhập'), ('PARENT_LOGOUT', 'Đăng xuất'),
+                ('PARENT_LOGIN_FAILED', 'Đăng nhập thất bại'), ('PARENT_ACCOUNT_LOCKED', 'Khóa tài khoản'),
+                ('WS_CONNECTED', 'Kết nối máy'), ('WS_DISCONNECTED', 'Ngắt kết nối'),
+                ('REVOKE_DEVICE_TOKEN', 'Thu hồi quyền truy cập'), ('AGENT_UNINSTALLED', 'Gỡ ứng dụng'),
+                ('ADD_TIME', 'Thưởng giờ (ADD_TIME)'), ('DEVICE_ENROLLED', 'Ghép nối (DEVICE_ENROLLED)'),
+                ('PURGE_EVENTS', 'Xóa sự kiện (PURGE_EVENTS)')
+            ] %}
+            <option value="{{ action }}">{{ label }}</option>
+            {% endfor %}
         </select>
-
-        <button type="button" class="btn btn-primary btn-sm" onclick="changeAuditPage(1)">
-            🔄 Làm mới
-        </button>
     </div>
+    <button type="button" class="btn-icon-toggle" onclick="changeAuditPage(1)" aria-label="Làm mới" title="Làm mới">{{ icon("refresh") }}</button>
 </div>
-
-<div id="auditLogsContainer">
-    <div class="card" style="text-align: center; color: #64748b; padding: 24px;">
-        Đang tải nhật ký kiểm toán...
-    </div>
-</div>
-
-<!-- Thanh phân trang -->
-<div class="card" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-    <button type="button" id="prevPageBtn" class="btn btn-outline btn-sm" onclick="changeAuditPage(currentPage - 1)">
-        ◀ Trang trước
+<div id="auditLogsContainer">Đang tải nhật ký…</div>
+<div class="pagination">
+    <button type="button" id="prevPageBtn" class="btn btn-outline" onclick="changeAuditPage(currentPage - 1)" aria-label="Trang trước" disabled>
+        {{ icon("left") }} <span class="desktop-label">Trang trước</span>
     </button>
-    <span id="pageInfoText" style="font-size: 13px; font-weight: 600; color: #334155;">
-        Trang 1 / 1
-    </span>
-    <button type="button" id="nextPageBtn" class="btn btn-outline btn-sm" onclick="changeAuditPage(currentPage + 1)">
-        Trang sau ▶
+    <span id="pageInfoText" aria-live="polite"></span>
+    <button type="button" id="nextPageBtn" class="btn btn-outline" onclick="changeAuditPage(currentPage + 1)" aria-label="Trang sau" disabled>
+        <span class="desktop-label">Trang sau</span> {{ icon("right") }}
     </button>
 </div>
-
 <script>
 let currentPage = 1;
 const PAGE_SIZE = 15;
-
-function getAuthHeaders() {
-    const headers = { "X-Requested-With": "XMLHttpRequest" };
-    const token = localStorage.getItem("access_token");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    return headers;
-}
-
-function escapeHtml(val) {
-    if (val === null || val === undefined) return "";
-    return String(val)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-}
+const auditActions = document.getElementById("auditActionSelect");
+const auditDevices = document.getElementById("auditDeviceSelect");
+const optionLabels = select => Object.fromEntries(Array.from(select.options, opt => [opt.value, opt.textContent]));
+const actions = optionLabels(auditActions);
+const devices = optionLabels(auditDevices);
+let auditLoad;
 
 function formatAuditTime(isoStr) {
-    if (!isoStr) return "";
-    try {
-        const dt = new Date(isoStr.endsWith("Z") ? isoStr : `${isoStr}Z`);
-        if (Number.isNaN(dt.getTime())) return isoStr;
-        return dt.toLocaleString("vi-VN");
-    } catch (e) {
-        return isoStr;
-    }
+    return formatDateTime(isoStr);
 }
 
 function prettyJsonSnippet(rawStr) {
     if (!rawStr) return "";
     try {
-        const obj = JSON.parse(rawStr);
-        return JSON.stringify(obj, null, 2);
+        return JSON.stringify(JSON.parse(rawStr), null, 2);
     } catch (e) {
         return String(rawStr);
     }
 }
 
-async function changeAuditPage(targetPage) {
-    if (targetPage < 1) return;
-    currentPage = targetPage;
-
-    const devVal = document.getElementById("auditDeviceSelect").value;
-    const actVal = document.getElementById("auditActionSelect").value;
-    const params = new URLSearchParams({
-        page: String(currentPage),
-        page_size: String(PAGE_SIZE),
-    });
-    if (devVal) params.set("device_id", devVal);
-    if (actVal) params.set("action", actVal);
-
-    const container = document.getElementById("auditLogsContainer");
-    try {
-        const res = await fetch(`/audit?${params.toString()}`, {
-            method: "GET",
-            credentials: "same-origin",
-            headers: getAuthHeaders(),
-        });
-        if (res.status === 401) {
-            window.location.href = "/login";
-            return;
-        }
-        const data = await res.json();
-        const items = data.items || [];
-        const totalPages = data.total_pages || 1;
-        const total = data.total || 0;
-
-        document.getElementById("pageInfoText").textContent = `Trang ${data.page} / ${totalPages} (Tổng ${total} bản ghi)`;
-        document.getElementById("prevPageBtn").disabled = data.page <= 1;
-        document.getElementById("nextPageBtn").disabled = data.page >= totalPages;
-
-        if (items.length === 0) {
-            container.innerHTML = `
-                <div class="card" style="text-align: center; padding: 26px 16px; color: #64748b;">
-                    📭 Không tìm thấy bản ghi nhật ký nào phù hợp bộ lọc hiện tại.
-                </div>
-            `;
-            return;
-        }
-
-        container.innerHTML = items.map((item) => {
-            const hasDiff = Boolean(item.old_value || item.new_value);
-            const diffHtml = hasDiff ? `
-                <details style="margin-top: 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 10px; font-size: 12px;">
-                    <summary style="cursor: pointer; font-weight: 600; color: #1e40af;">
-                        🔍 Xem giá trị cũ (old_value) &amp; giá trị mới (new_value)
-                    </summary>
-                    <div class="form-row" style="margin-top: 8px;">
-                        <div>
-                            <div style="font-weight: 700; color: #991b1b; margin-bottom: 3px;">Giá trị cũ:</div>
-                            <pre style="white-space: pre-wrap; word-break: break-word; background: #fff5f5; padding: 8px; border-radius: 6px; font-size: 11px;">${escapeHtml(prettyJsonSnippet(item.old_value) || "(trống)")}</pre>
-                        </div>
-                        <div>
-                            <div style="font-weight: 700; color: #166534; margin-bottom: 3px;">Giá trị mới:</div>
-                            <pre style="white-space: pre-wrap; word-break: break-word; background: #f0fdf4; padding: 8px; border-radius: 6px; font-size: 11px;">${escapeHtml(prettyJsonSnippet(item.new_value) || "(trống)")}</pre>
-                        </div>
-                    </div>
-                </details>
-            ` : "";
-
-            return `
-                <div class="card" style="margin-bottom: 12px;">
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-                        <div>
-                            <span class="badge badge-version">${escapeHtml(item.action)}</span>
-                            ${item.device_id ? `<span class="badge badge-offline">Thiết bị #${item.device_id}</span>` : ""}
-                        </div>
-                        <span style="font-size: 12px; color: #64748b;">
-                            🕒 ${formatAuditTime(item.created_at)}
-                        </span>
-                    </div>
-                    <div style="font-size: 14px; font-weight: 600; color: #0f172a; margin-bottom: 4px;">
-                        ${escapeHtml(item.details)}
-                    </div>
-                    <div style="font-size: 12px; color: #475569;">
-                        👤 Thực hiện bởi: <strong>${escapeHtml(item.actor)}</strong>
-                        · 🌐 IP nguồn: <code>${escapeHtml(item.ip_address || "nội bộ")}</code>
-                    </div>
-                    ${diffHtml}
-                </div>
-            `;
-        }).join("");
-    } catch (err) {
-        container.innerHTML = `<div class="card" style="color: #dc2626;">Không thể tải Nhật ký kiểm toán: ${escapeHtml(String(err))}</div>`;
-    }
+function getActionPillClass(action) {
+    const act = String(action || "").toUpperCase();
+    if (act.includes("APPROVED") || act.includes("ADD") || act.includes("ENROLLED") || act.includes("UNLOCK")) return "safe";
+    if (act.includes("LOCK") || act.includes("REJECT") || act.includes("PURGE") || act.includes("UNINSTALL")) return "danger";
+    return "";
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    changeAuditPage(1);
-});
+
+function renderLog(item) {
+    const diff = item.old_value || item.new_value ? `
+        <details class="disclosure-box diff">
+            <summary>So sánh thay đổi <span class="mono">JSON Diff</span> {{ icon("right") }}</summary>
+            <div class="form-row">
+                <div>Trước thay đổi<pre>${escapeHtml(prettyJsonSnippet(item.old_value) || "(trống)")}</pre></div>
+                <div>Sau thay đổi<pre>${escapeHtml(prettyJsonSnippet(item.new_value) || "(trống)")}</pre></div>
+            </div>
+        </details>` : "";
+    const device = item.device_id ? devices[item.device_id] || "#" + item.device_id : "";
+    return `
+        <article class="hairline-row audit-row">
+            <time>${formatAuditTime(item.created_at)}</time>
+            <div>
+                <div class="audit-meta">
+                    <span class="status-pill ${getActionPillClass(item.action)}" title="${escapeHtml(item.action)}">${escapeHtml(actions[item.action] || item.action)}</span>
+                    <span>${escapeHtml(device)}</span>
+                </div>
+                <p>${escapeHtml(item.details)}</p>
+                <div class="audit-meta">${escapeHtml(item.actor)} ${item.ip_address ? '<span class="mono"> · ' + escapeHtml(item.ip_address) + '</span>' : ""}</div>
+                ${diff}
+            </div>
+        </article>`;
+}
+
+async function changeAuditPage(targetPage) {
+    if (targetPage < 1) return;
+    auditLoad?.abort();
+    auditLoad = new AbortController();
+    const {signal} = auditLoad;
+    const params = new URLSearchParams({page: targetPage, page_size: PAGE_SIZE});
+    if (auditDevices.value) params.set("device_id", auditDevices.value);
+    if (auditActions.value) params.set("action", auditActions.value);
+    const container = document.getElementById("auditLogsContainer");
+    const info = document.getElementById("pageInfoText");
+    const prev = document.getElementById("prevPageBtn");
+    const next = document.getElementById("nextPageBtn");
+    prev.disabled = next.disabled = true;
+    try {
+        const res = await fetch(`/audit?${params}`, {
+            credentials: "same-origin", headers: getAuthHeaders(), signal
+        });
+        if (res.status === 401) return location.replace("/login");
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        currentPage = data.page;
+        info.textContent = `Trang ${currentPage} / ${data.total_pages} · ${data.total} bản ghi`;
+        prev.disabled = currentPage <= 1;
+        next.disabled = currentPage >= data.total_pages;
+        container.innerHTML = data.items.length
+            ? '<div class="card hairline-list">' + data.items.map(renderLog).join("") + '</div>'
+            : '<div class="card empty-state-card">Không có bản ghi phù hợp với bộ lọc.</div>';
+        if (window.scrollY > 100) window.scrollTo({top: 0});
+    } catch {
+        if (signal.aborted) return;
+        info.textContent = "";
+        container.textContent = "Chưa tải được nhật ký. Hãy làm mới để thử lại.";
+    }
+}
+changeAuditPage(1);
 </script>
 {% endblock %}

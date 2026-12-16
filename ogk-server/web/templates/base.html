@@ -1,82 +1,109 @@
+{% from "_icons.html" import icon %}
+{% import "_studio.html" as studio %}
+{% set path = request.url.path %}
+{% set auth_page = path == '/login' %}
+{% set pages = [
+    ('/', 'grid', 'Tổng quan', 'Tổng quan'),
+    ('/policy-editor', 'sliders', 'Chính sách', 'Chính sách'),
+    ('/requests-view', 'message', 'Yêu cầu từ con', 'Yêu cầu'),
+    ('/reports-view', 'chart', 'Báo cáo sử dụng', 'Báo cáo'),
+    ('/audit-view', 'history', 'Nhật ký kiểm toán', 'Nhật ký')
+] %}
+{% macro brand() %}
+<a href="/" class="app-brand" aria-label="OpenGuard Kids">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <span class="brand-title">OpenGuard <span>Kids</span></span>
+</a>
+{% endmacro %}
+{% macro theme_toggle() %}
+<button type="button" class="btn-icon-toggle js-theme-toggle" onclick="ogkToggleTheme()" aria-label="Đổi giao diện sáng tối">
+    {{ icon('moon') }}{{ icon('sun') }}
+</button>
+{% endmacro %}
+{% macro navigation(mobile) %}
+    {% for url, symbol, label, short in pages %}
+        {% if not mobile and loop.index in (1, 4) %}
+            <div class="sidebar-section-label">{{ 'Gia đình' if loop.first else 'Hoạt động' }}</div>
+        {% endif %}
+        <a href="{{ url }}" class="{{ 'bottom-nav-item' if mobile else 'sidebar-link' }}{{ ' active' if path == url }}"
+           data-nav-path="{{ url }}" {% if path == url %}aria-current="page"{% endif %}>
+            {{ icon(symbol) }}<span>{{ short if mobile else label }}</span>
+            {% if not mobile and symbol == "message" and pending_requests_count %}
+                <span class="nav-count">{{ pending_requests_count }}</span>
+            {% endif %}
+        </a>
+    {% endfor %}
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>OpenGuard Kids — Dashboard Phụ Huynh</title>
-    <link rel="stylesheet" href="/static/css/mobile.css">
-    <script src="https://unpkg.com/htmx.org@1.9.12"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>{% for url, symbol, label, short in pages if path == url %}{{ label }} · {% endfor %}OpenGuard Kids</title>
+    <link rel="icon" href="/static/img/mark.svg?v=2" type="image/svg+xml">
+    <link rel="preload" href="/static/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/fonts/inter-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
+    <script>
+        try {
+            if (localStorage.getItem("ogk_theme") === "dark") document.documentElement.dataset.theme = "dark";
+        } catch {}
+
+        function getAuthHeaders(includeJson = false) {
+            const headers = { "X-Requested-With": "XMLHttpRequest" };
+            if (includeJson) headers["Content-Type"] = "application/json";
+            return headers;
+        }
+    </script>
+    <link rel="stylesheet" href="/static/css/mobile.css?v=6">
+    <script defer src="/static/vendor/htmx-1.9.12.min.js"></script>
+    <script src="/static/js/shell.js"></script>
 </head>
-<body>
+<body class="{{ 'auth-page' if auth_page else 'app-page' }}">
+    <aside id="ogkSidebar" class="app-sidebar" aria-label="Điều hướng máy tính">
+        {{ brand() }}
+        <nav class="sidebar-nav" aria-label="Điều hướng chính">{{ navigation(false) }}</nav>
+        <div class="sidebar-bottom">
+            <details class="sidebar-footnote">
+                <summary>{{ icon('shield') }} Minh bạch NT1–NT6 {{ icon('right') }}</summary>
+                <ul>
+                    <li>Con luôn thấy ứng dụng trên máy.</li>
+                    <li>Không chụp màn hình hay đọc tin nhắn.</li>
+                    <li>Con có thể xin thêm giờ và nhận phản hồi.</li>
+                    <li>Con biết ai đặt quy tắc và lý do bị chặn.</li>
+                    <li>Cả nhà xem cùng số liệu và nhật ký.</li>
+                    <li>Luôn cho phép cổng trường và Tổng đài 111.</li>
+                </ul>
+            </details>
+            <p class="privacy-note">Không chụp màn hình hay đọc tin nhắn của con.</p>
+            {% if parent %}
+            <div class="account">
+                {{ icon('user') }}
+                <div><strong>{{ parent.full_name or parent.username }}</strong><span>{{ parent.username }}</span></div>
+            </div>
+            {% endif %}
+            <div class="sidebar-footer-actions">
+                {{ theme_toggle() }}
+                <button type="button" class="btn btn-outline" onclick="ogkLogout()">{{ icon('logout') }} Đăng xuất</button>
+            </div>
+        </div>
+    </aside>
     <header class="app-header">
         <div class="app-header-inner">
-            <a href="/" class="app-brand">
-                <span class="brand-icon" aria-hidden="true">🛡️</span>
-                <div>
-                    <div class="brand-title">OpenGuard Kids</div>
-                    <div class="brand-subtitle">Đồng hành &amp; Minh bạch</div>
-                </div>
-            </a>
-            <button type="button" id="ogkLogoutBtn" class="btn-header-logout" onclick="ogkLogout()">
-                Đăng xuất
-            </button>
+            {{ brand() }}
+            <div class="header-actions">
+                {{ theme_toggle() }}
+                <button type="button" id="ogkLogoutBtn" class="btn-icon-toggle" onclick="ogkLogout()" aria-label="Đăng xuất" title="Đăng xuất">{{ icon('logout') }}</button>
+            </div>
         </div>
     </header>
-
     <main class="container">
+        {% if not auth_page %}
+            {{ studio.materials() }}
+            <div id="statusBanner" class="status-banner" role="status" aria-live="polite"></div>
+        {% endif %}
         {% block content %}{% endblock %}
     </main>
-
-    <nav id="ogkBottomNav" class="bottom-nav" aria-label="Điều hướng chính">
-        <a href="/" class="bottom-nav-item" data-path="/">
-            <span class="nav-icon" aria-hidden="true">🏠</span>
-            <span class="nav-label">Tổng quan</span>
-        </a>
-        <a href="/policy-editor" class="bottom-nav-item" data-path="/policy-editor">
-            <span class="nav-icon" aria-hidden="true">⚙️</span>
-            <span class="nav-label">Chính sách</span>
-        </a>
-        <a href="/requests-view" class="bottom-nav-item" data-path="/requests-view">
-            <span class="nav-icon" aria-hidden="true">🙋</span>
-            <span class="nav-label">Yêu cầu</span>
-        </a>
-        <a href="/reports-view" class="bottom-nav-item" data-path="/reports-view">
-            <span class="nav-icon" aria-hidden="true">📊</span>
-            <span class="nav-label">Báo cáo</span>
-        </a>
-    </nav>
-
-    <script>
-    (function () {
-        const path = window.location.pathname || "/";
-        const bottomNav = document.getElementById("ogkBottomNav");
-        const logoutBtn = document.getElementById("ogkLogoutBtn");
-
-        if (path === "/login") {
-            if (bottomNav) bottomNav.style.display = "none";
-            if (logoutBtn) logoutBtn.style.display = "none";
-            document.body.style.paddingBottom = "16px";
-            return;
-        }
-
-        document.querySelectorAll(".bottom-nav-item").forEach((link) => {
-            const target = link.getAttribute("data-path");
-            if (target === path || (target === "/" && path === "")) {
-                link.classList.add("active");
-                link.setAttribute("aria-current", "page");
-            }
-        });
-    })();
-
-    async function ogkLogout() {
-        try {
-            await fetch("/auth/logout", { method: "POST", credentials: "same-origin" });
-        } catch (e) {
-            // Bỏ qua lỗi mạng và vẫn xóa token cục bộ
-        }
-        localStorage.removeItem("access_token");
-        window.location.href = "/login";
-    }
-    </script>
+    <nav id="ogkBottomNav" class="bottom-nav" aria-label="Điều hướng điện thoại">{{ navigation(true) }}</nav>
+    <script>_syncThemeIcons();</script>
 </body>
 </html>

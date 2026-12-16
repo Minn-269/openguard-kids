@@ -4,7 +4,9 @@ PHỤ TRÁCH: Văn Quân - Giai đoạn 4
 MỤC TIÊU: Kiểm tra phiên đăng nhập Cookie `access_token`, truy vấn danh sách thiết bị kèm trạng thái
           Online/Offline thời gian thực từ `ws_manager` và render giao diện Mobile-first cho Phụ huynh.
 """
+import json
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Request
@@ -155,10 +157,16 @@ def policy_editor_page(request: Request, db: Session = Depends(get_db)):
         .order_by(Device.id.asc())
         .all()
     )
+    # Dùng cùng danh mục với quy tắc mặc định khi ghép nối máy của con.
+    catalog = Path(__file__).resolve().parents[2] / "shared" / "domain_categories_200.json"
+    try:
+        categories = json.loads(catalog.read_text(encoding="utf-8"))["categories"]
+    except (OSError, ValueError, KeyError):
+        categories = {}
     return templates.TemplateResponse(
         request=request,
         name="policy_editor.html",
-        context={"parent": parent, "devices": devices},
+        context={"parent": parent, "devices": devices, "domain_categories": categories},
     )
 
 

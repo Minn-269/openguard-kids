@@ -5,7 +5,26 @@ PHỤ TRÁCH: Văn Quân - Giai đoạn 3 & Giai đoạn 5
 """
 from datetime import datetime
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+from shared.web_policy import hostname
+
+
+class WebFilter(BaseModel):
+    """Opt-in per device. Missing keys preserve the original DNS policy."""
+    model_config = {"extra": "forbid"}
+    family_dns: bool = False
+    adult: bool = False
+    gambling: bool = False
+    threats: bool = False
+    auto_update: bool = False
+    ai: bool = False
+    strict: bool = False
+    allowlist: List[str] = Field(default_factory=list, max_length=1000)
+
+    @field_validator("allowlist")
+    @classmethod
+    def normalize_exceptions(cls, values):
+        return list(dict.fromkeys(hostname(item) for item in values))
 
 
 class TimeSlot(BaseModel):
@@ -37,6 +56,7 @@ class PolicyPayload(BaseModel):
         default_factory=list,
         description="Danh sách ứng dụng học tập luôn được phép chạy (ví dụ: ['code.exe', 'winword.exe'])"
     )
+    web_filter: WebFilter = Field(default_factory=WebFilter)
     dns_blacklist: List[str] = Field(
         default_factory=list,
         description="Danh sách tên miền bị chặn (ví dụ: ['tiktok.com', 'facebook.com'])"
@@ -69,6 +89,17 @@ class AgentEventItem(BaseModel):
     policy_id: Optional[int] = Field(None, description="ID chính sách áp dụng tại thời điểm ghi nhận")
 
 
+class FeedSnapshot(BaseModel):
+    count: int = Field(ge=0, le=2000000)
+    updated_at: int = Field(ge=0, le=32503680000)
+
+
+class FeedStatus(BaseModel):
+    adult: Optional[FeedSnapshot] = None
+    threats: Optional[FeedSnapshot] = None
+    gambling: Optional[FeedSnapshot] = None
+
+
 class HeartbeatRequest(BaseModel):
     """Gói tin Agent gửi lên Server mỗi 60 giây qua HTTPS POST /events/heartbeat."""
     device_id: int
@@ -77,6 +108,7 @@ class HeartbeatRequest(BaseModel):
     used_minutes_today: int
     active_app: Optional[str] = None
     events_batch: List[AgentEventItem] = Field(default_factory=list)
+    feed_status: Optional[FeedStatus] = None
 
 
 class HeartbeatResponse(BaseModel):

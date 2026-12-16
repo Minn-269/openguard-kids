@@ -1,214 +1,119 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block content %}
-<div id="statusBanner" class="status-banner" role="alert"></div>
-
-<div class="card">
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
-        <h2 style="margin-bottom: 0;">🙋 Yêu cầu từ con (Tương tác hai chiều — NT3)</h2>
-        <button type="button" class="btn btn-outline btn-sm" onclick="loadRequests()">
-            🔄 Làm mới
-        </button>
+<header class="page-header">
+    {{ studio.object('letter') }}
+    <div>
+        <h1 class="page-title">Yêu cầu từ con</h1>
+        <p class="page-subtitle">Con sẽ nhận được phản hồi trên máy tính khi có kết nối.</p>
     </div>
-    <p class="section-desc">
-        Xem và phản hồi tức thời các yêu cầu <strong>"Xin thêm giờ"</strong> hoặc <strong>"Em nghĩ trang/ứng dụng này bị chặn nhầm"</strong>. Phản hồi và lời nhắn sẽ hiện trên máy con trong <code>&lt; 5 giây</code>.
-    </p>
-
-    <div class="schedule-presets" style="margin-bottom: 0;">
-        <button type="button" class="chip selected" data-filter="" onclick="setFilter(this, '')">
-            Tất cả
-        </button>
-        <button type="button" class="chip" data-filter="PENDING" onclick="setFilter(this, 'PENDING')">
-            ⏳ Đang chờ duyệt
-        </button>
-        <button type="button" class="chip" data-filter="APPROVED" onclick="setFilter(this, 'APPROVED')">
-            ✅ Đã đồng ý
-        </button>
-        <button type="button" class="chip" data-filter="REJECTED" onclick="setFilter(this, 'REJECTED')">
-            ❌ Đã từ chối
-        </button>
+    <button type="button" class="btn btn-outline" onclick="loadRequests()" aria-label="Làm mới">{{ icon('refresh') }}<span class="desktop-label">Làm mới</span></button>
+</header>
+<div class="toolbar">
+    <div class="segmented request-filters" role="group" aria-label="Lọc trạng thái yêu cầu">
+        {% for value, label in [('', 'Tất cả'), ('PENDING', 'Chờ duyệt'), ('APPROVED', 'Đã đồng ý'), ('REJECTED', 'Đã từ chối')] %}
+        <button type="button" class="segmented-btn" data-filter="{{ value }}" onclick="setFilter(this, this.dataset.filter)">{{ label }}</button>
+        {% endfor %}
     </div>
 </div>
-
-<div id="requestsContainer">
-    <div class="card" style="text-align: center; color: #64748b; padding: 24px;">
-        Đang tải danh sách yêu cầu...
-    </div>
-</div>
+<div id="requestsContainer" aria-live="polite">Đang tải yêu cầu…</div>
 
 <script>
 let currentStatusFilter = "";
+let activeRequest;
+const drafts = new Map();
+const container = document.getElementById("requestsContainer");
 
-function getAuthHeaders(includeJson = true) {
-    const headers = { "X-Requested-With": "XMLHttpRequest" };
-    if (includeJson) headers["Content-Type"] = "application/json";
-    const token = localStorage.getItem("access_token");
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    return headers;
-}
-
-function showBanner(type, message) {
-    const el = document.getElementById("statusBanner");
-    el.className = `status-banner show ${type}`;
-    el.textContent = message;
-    window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function escapeHtml(str) {
-    if (str === null || str === undefined) return "";
-    return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
-}
-
-function formatDateTime(isoStr) {
-    if (!isoStr) return "";
-    try {
-        const dt = new Date(isoStr.endsWith("Z") ? isoStr : `${isoStr}Z`);
-        if (Number.isNaN(dt.getTime())) return isoStr;
-        return dt.toLocaleString("vi-VN");
-    } catch (e) {
-        return isoStr;
-    }
-}
+container.addEventListener("input", e => drafts.set(e.target.id, e.target.value));
 
 function setFilter(btn, statusVal) {
     currentStatusFilter = statusVal;
-    document.querySelectorAll(".chip[data-filter]").forEach((el) => el.classList.remove("selected"));
-    if (btn) btn.classList.add("selected");
+    selectSegment(btn);
+    history.replaceState(null, "", statusVal ? "?status=" + statusVal : location.pathname);
     loadRequests();
 }
 
+function fillQuickNote(requestId, text) {
+    const input = document.getElementById(`note-${requestId}`);
+    input.value = text;
+    drafts.set(input.id, text);
+    input.focus();
+}
+
 function renderStatusBadge(status) {
-    if (status === "APPROVED") {
-        return '<span class="badge badge-online">✅ Đã đồng ý</span>';
-    }
-    if (status === "REJECTED") {
-        return '<span class="badge badge-danger">❌ Đã từ chối</span>';
-    }
-    return '<span class="badge" style="background: #fffbeb; color: #b45309;">⏳ Chờ phê duyệt</span>';
+    if (status === "APPROVED") return '<span class="status-pill safe">Đã đồng ý</span>';
+    if (status === "REJECTED") return '<span class="status-pill danger">Đã từ chối</span>';
+    return '<span class="status-pill warn">Chờ duyệt</span>';
+}
+
+
+function replyForm(item, isTime) {
+    const id = item.id;
+    const notes = isTime ? [
+        ["Nhắc con nghỉ mắt", "Làm xong con nhớ nghỉ mắt một chút nhé!"],
+        ["Hẹn sáng mai", "Đến giờ nghỉ rồi, sáng mai mình cùng làm tiếp nhé!"]
+    ] : [
+        ["Đồng ý mở", "Con mở lại thử nhé!"],
+        ["Cùng xem lại", "Mình cùng xem lại trang này trước nhé con."]
+    ];
+    const choices = isTime ? [15, 30] : [0];
+    return `
+        <label class="form-label" for="note-${id}">Lời nhắn cho con <span>(tùy chọn)</span></label>
+        <input type="text" class="form-input" maxlength="512" id="note-${id}" placeholder="Viết vài lời cho con…" value="${escapeHtml(drafts.get('note-' + id))}">
+        <div class="quick-notes">
+            ${notes.map(([label,text]) => `<button type="button" class="chip" data-note="${escapeHtml(text)}" onclick="fillQuickNote(${id}, this.dataset.note)">${label}</button>`).join("")}
+        </div>
+        <div class="reply-actions">
+            ${choices.map((minutes, i) => `<button type="button" class="btn ${i ? 'btn-outline' : 'btn-primary'}" onclick="decideRequest(${id}, 'APPROVED', ${minutes})">
+                ${isTime ? "Duyệt +" + minutes + " phút" : "Mở chặn"}
+            </button>`).join("")}
+            <button type="button" class="btn btn-danger-outline" onclick="decideRequest(${id}, 'REJECTED', 0)">Từ chối</button>
+        </div>`;
+}
+
+function renderRequest(item) {
+    const isTime = item.request_type === "MORE_TIME";
+    const title = isTime ? `Xin thêm ${item.requested_minutes || 15} phút`
+        : `Xin mở chặn <code>${escapeHtml(item.target_name)}</code>`;
+    const reply = item.parent_note ? `<p class="parent-note">Bạn đã trả lời “${escapeHtml(item.parent_note)}”</p>` : "";
+    return `
+        <article class="card request-card" id="req-card-${item.id}">
+            <header>
+                <div>
+                    <h2>${title}</h2>
+                    <p><strong>${escapeHtml(item.child_name)}</strong> · ${escapeHtml(item.device_name)} · ${formatDateTime(item.created_at)}</p>
+                </div>
+                <div class="request-state">
+                    <span class="connection"><span class="dot ${item.device_online ? 'dot-online' : ''}"></span>${item.device_online ? 'Trực tuyến' : 'Ngoại tuyến'}</span>
+                    ${renderStatusBadge(item.status)}
+                </div>
+            </header>
+            <blockquote class="quote-block">“${escapeHtml(item.child_reason)}”</blockquote>
+            ${!isTime && item.status === "PENDING" && !/\.exe$/i.test(item.target_name) ? '<p class="form-hint">Duyệt sẽ thêm đúng tên miền này vào danh sách được phép trên máy của con.</p>' : ""}
+            ${item.status === "PENDING" ? replyForm(item, isTime) : reply}
+        </article>`;
 }
 
 async function loadRequests() {
-    const container = document.getElementById("requestsContainer");
-    const qs = currentStatusFilter ? `?status=${encodeURIComponent(currentStatusFilter)}` : "";
-
+    activeRequest?.abort();
+    activeRequest = new AbortController();
+    const {signal} = activeRequest;
+    const qs = currentStatusFilter ? "?status=" + currentStatusFilter : "";
     try {
         const res = await fetch(`/commands/requests${qs}`, {
-            method: "GET",
-            credentials: "same-origin",
-            headers: getAuthHeaders(false),
+            method: "GET", credentials: "same-origin", headers: getAuthHeaders(), signal
         });
-        if (res.status === 401) {
-            window.location.href = "/login";
-            return;
-        }
-        const data = await res.json();
-        const items = data.items || [];
-
-        if (items.length === 0) {
-            container.innerHTML = `
-                <div class="card" style="text-align: center; padding: 28px 16px; color: #64748b;">
-                    <div style="font-size: 32px; margin-bottom: 6px;">📭</div>
-                    <strong>Chưa có yêu cầu nào trong mục này.</strong>
-                    <div style="font-size: 13px; margin-top: 4px;">Khi con gửi yêu cầu từ biểu tượng khay hệ thống trên máy tính, yêu cầu sẽ xuất hiện tại đây.</div>
-                </div>
-            `;
-            return;
-        }
-
-        container.innerHTML = items.map((item) => {
-            const isMoreTime = item.request_type === "MORE_TIME";
-            const typeTitle = isMoreTime
-                ? `⏱️ Xin thêm +${item.requested_minutes || 15} phút`
-                : `🌐 Báo chặn nhầm: <code>${escapeHtml(item.target_name || "")}</code>`;
-
-            const onlineDot = item.device_online
-                ? '<span class="badge badge-online">🟢 Online</span>'
-                : '<span class="badge badge-offline">⚪ Offline</span>';
-
-            let actionsHtml = "";
-            if (item.status === "PENDING") {
-                if (isMoreTime) {
-                    actionsHtml = `
-                        <div class="form-group" style="margin-top: 10px; margin-bottom: 8px;">
-                            <label class="form-label" for="note-${item.id}">💬 Lời nhắn gửi cho con (tùy chọn)</label>
-                            <input
-                                type="text"
-                                id="note-${item.id}"
-                                class="form-input"
-                                placeholder="VD: Đồng ý, con nộp bài xong nhớ nghỉ mắt nhé!"
-                            >
-                        </div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <button type="button" class="btn btn-success" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'APPROVED', 15)">
-                                ✅ Duyệt +15p
-                            </button>
-                            <button type="button" class="btn btn-primary" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'APPROVED', 30)">
-                                ✅ Duyệt +30p
-                            </button>
-                        </div>
-                        <button type="button" class="btn btn-danger" onclick="decideRequest(${item.id}, 'REJECTED', 0)">
-                            ❌ Từ chối kèm lời nhắn
-                        </button>
-                    `;
-                } else {
-                    actionsHtml = `
-                        <div class="form-group" style="margin-top: 10px; margin-bottom: 8px;">
-                            <label class="form-label" for="note-${item.id}">💬 Lời nhắn gửi cho con (tùy chọn)</label>
-                            <input
-                                type="text"
-                                id="note-${item.id}"
-                                class="form-input"
-                                placeholder="VD: Bố/Mẹ đã mở lại trang học tập này cho con rồi nhé!"
-                            >
-                        </div>
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                            <button type="button" class="btn btn-success" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'APPROVED', 0)">
-                                🔓 Duyệt mở chặn
-                            </button>
-                            <button type="button" class="btn btn-danger" style="margin-top: 0;" onclick="decideRequest(${item.id}, 'REJECTED', 0)">
-                                ❌ Từ chối
-                            </button>
-                        </div>
-                    `;
-                }
-            } else if (item.parent_note) {
-                actionsHtml = `
-                    <div style="margin-top: 10px; padding: 8px 10px; background: #f8fafc; border-radius: 8px; font-size: 13px; color: #334155;">
-                        💬 <strong>Lời nhắn của bố mẹ:</strong> "${escapeHtml(item.parent_note)}"
-                    </div>
-                `;
-            }
-
-            return `
-                <div class="card" id="req-card-${item.id}">
-                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
-                        <div>
-                            <div style="font-size: 15px; font-weight: 700;">${typeTitle}</div>
-                            <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
-                                👦 <strong>${escapeHtml(item.child_name)}</strong> (${escapeHtml(item.device_name)} · #${item.device_id})
-                                · ${formatDateTime(item.created_at)}
-                            </div>
-                        </div>
-                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
-                            ${onlineDot}
-                            ${renderStatusBadge(item.status)}
-                        </div>
-                    </div>
-
-                    <div style="padding: 10px 12px; background: #eff6ff; border-left: 3px solid #2563eb; border-radius: 6px; font-size: 14px;">
-                        🗣️ <strong>Lý do của con:</strong> "${escapeHtml(item.child_reason)}"
-                    </div>
-
-                    ${actionsHtml}
-                </div>
-            `;
-        }).join("");
-    } catch (err) {
-        container.innerHTML = `<div class="card" style="color: #dc2626;">Không thể tải danh sách yêu cầu: ${escapeHtml(String(err))}</div>`;
+        if (res.status === 401) return location.replace("/login");
+        if (!res.ok) throw new Error();
+        const {items} = await res.json();
+        container.innerHTML = items.length ? items.map(renderRequest).join("") : `
+            <div class="card empty-state-card">
+                <img src="/static/img/empty-requests.webp" alt="Hai bong bóng hội thoại và chiếc lá nhỏ" class="empty-state-visual" width="760" height="570" loading="lazy" decoding="async">
+                <h2>${currentStatusFilter ? "Không có yêu cầu phù hợp" : "Chưa có yêu cầu nào"}</h2>
+                <p>${currentStatusFilter ? "Chọn Tất cả để xem các yêu cầu khác." : "Khi con xin thêm giờ hoặc báo chặn nhầm, bạn sẽ thấy lời nhắn ở đây."}</p>
+            </div>`;
+    } catch {
+        if (!signal.aborted) container.textContent = "Chưa tải được yêu cầu. Hãy làm mới để thử lại.";
     }
 }
 
@@ -216,14 +121,11 @@ async function decideRequest(requestId, statusDecision, addedMinutes) {
     const noteEl = document.getElementById(`note-${requestId}`);
     const parentNote = noteEl ? noteEl.value.trim() : "";
 
-    const body = {
-        status: statusDecision,
-        parent_note: parentNote || null,
-    };
-    if (statusDecision === "APPROVED" && addedMinutes > 0) {
-        body.added_minutes = addedMinutes;
-    }
+    const body = { status: statusDecision, parent_note: parentNote || null };
+    if (statusDecision === "APPROVED" && addedMinutes > 0) body.added_minutes = addedMinutes;
 
+    const buttons = document.querySelectorAll(`#req-card-${requestId} button`);
+    buttons.forEach(btn => btn.disabled = true);
     try {
         const res = await fetch(`/commands/requests/${requestId}/decide`, {
             method: "POST",
@@ -237,23 +139,19 @@ async function decideRequest(requestId, statusDecision, addedMinutes) {
             return;
         }
 
-        const wsMsg = data.ws_delivered
-            ? "Phản hồi đã hiện ngay trên máy tính của con (< 5s)!"
-            : "Đã lưu quyết định — máy con sẽ cập nhật ngay khi trực tuyến.";
-        showBanner(
-            "success",
-            statusDecision === "APPROVED"
-                ? `✅ Đã phê duyệt yêu cầu #${requestId}. ${wsMsg}`
-                : `📩 Đã từ chối yêu cầu #${requestId}. ${wsMsg}`
-        );
-        loadRequests();
-    } catch (err) {
-        showBanner("error", `Lỗi mạng khi gửi quyết định: ${err}`);
+        drafts.delete(`note-${requestId}`);
+        showBanner("success", data.ws_delivered ? "Đã gửi phản hồi tới máy của con." : "Đã lưu phản hồi. Máy của con hiện ngoại tuyến.");
+        await loadRequests();
+    } catch {
+        showBanner("error", "Chưa gửi được phản hồi. Hãy kiểm tra kết nối.");
+    } finally {
+        buttons.forEach(btn => btn.disabled = false);
     }
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    loadRequests();
-});
+const statusParam = new URLSearchParams(location.search).get("status");
+const filters = Array.from(document.querySelectorAll("[data-filter]"));
+const initialFilter = filters.find(btn => btn.dataset.filter === statusParam) || filters[0];
+setFilter(initialFilter, initialFilter.dataset.filter);
 </script>
 {% endblock %}

@@ -30,6 +30,7 @@ from models.parent import Parent
 from models.policy import Policy
 from services.audit_service import record_audit_log
 from services.ws_manager import ws_manager
+from shared.web_policy import approved_host
 from shared.constants import (
     CMD_ADD_TIME,
     CMD_LOCK_NOW,
@@ -460,6 +461,7 @@ async def parent_decide_request(
         "version": int(policy.version or 1),
         "bonus_minutes_today": int(policy.bonus_minutes_today or 0),
         "dns_blacklist": list(policy.dns_blacklist_json or []),
+        "web_filter": policy.web_filter_json or {},
         "app_blacklist": list(policy.app_blacklist_json or []),
     }
 
@@ -489,6 +491,14 @@ async def parent_decide_request(
                 if str(a).strip().lower() != clean_target
             ]
             policy.dns_blacklist_json = dns_list
+            host = approved_host(clean_target)
+            if host:
+                options = policy.web_filter_json or {}
+                approved = options.get("allowlist", [])
+                if host not in approved:
+                    if len(approved) >= 1000:
+                        raise HTTPException(status_code=422, detail="Danh sách cho phép đã đủ 1.000 tên miền.")
+                    policy.web_filter_json = {**options, "allowlist": [*approved, host]}
             policy.app_blacklist_json = app_list
             policy.version = int(policy.version or 0) + 1
 
@@ -500,6 +510,7 @@ async def parent_decide_request(
         "version": int(policy.version or 1),
         "bonus_minutes_today": int(policy.bonus_minutes_today or 0),
         "dns_blacklist": list(policy.dns_blacklist_json or []),
+        "web_filter": policy.web_filter_json or {},
         "app_blacklist": list(policy.app_blacklist_json or []),
     }
 

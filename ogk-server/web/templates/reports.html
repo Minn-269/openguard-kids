@@ -1,155 +1,139 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block content %}
-<div id="statusBanner" class="status-banner" role="alert"></div>
-
-<!-- Thanh chọn thiết bị, kỳ thống kê & nút Xuất CSV / Xem Audit Log -->
-<div class="card">
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px;">
-        <h2 style="margin-bottom: 0;">📊 Báo cáo Minh bạch (Ngày / Tuần &amp; Top 10)</h2>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-success btn-sm" onclick="downloadReportCsv()">
-                📥 Xuất CSV tuần
-            </button>
-            <a href="/audit-view" class="btn btn-outline btn-sm" style="text-decoration: none;">
-                📜 Nhật ký kiểm toán
-            </a>
-        </div>
+<header class="page-header">
+    {{ studio.object('chart') }}
+    <div>
+        <h1 class="page-title">Báo cáo sử dụng</h1>
+        <p class="page-subtitle">Bạn và con cùng xem một bộ số liệu (NT5).</p>
     </div>
-    <p class="section-desc">
-        Cùng một bộ số liệu hiển thị minh bạch trên cả điện thoại Bố/Mẹ lẫn màn hình của Con (Nguyên tắc <strong>NT5</strong>, tự động xóa sau <strong>90 ngày</strong>).
-    </p>
-
-    <div class="device-bar">
-        {% if devices is defined and devices %}
+    <button type="button" class="btn btn-primary" onclick="downloadReportCsv()" {% if not devices %}disabled{% endif %}>
+        {{ icon("download") }} Xuất CSV
+    </button>
+</header>
+{% if not devices %}
+    <div class="card empty-state-card"><h2>Chưa có thiết bị</h2><p>Thêm máy của con để bắt đầu xem báo cáo.</p><a href="/" class="btn btn-primary">Về tổng quan</a></div>
+{% endif %}
+<div {% if not devices %}hidden{% endif %}>
+    <div class="toolbar report-tools">
         <select id="reportDeviceSelect" class="form-select" aria-label="Chọn thiết bị xem báo cáo" onchange="reloadCurrentReport()">
             {% for dev in devices %}
-            <option value="{{ dev.id }}">
-                #{{ dev.id }} — {{ dev.child_name }} ({{ dev.device_name }})
-            </option>
+            <option value="{{ dev.id }}">{{ dev.child_name }} · {{ dev.device_name }}</option>
             {% endfor %}
         </select>
-        {% else %}
-        <input
-            type="number"
-            id="reportDeviceSelect"
-            class="form-input"
-            min="1"
-            value="1"
-            placeholder="Nhập ID thiết bị"
-        >
-        {% endif %}
-
-        <select id="reportDaysSelect" class="form-select" style="max-width: 155px;" aria-label="Chọn kỳ thống kê" onchange="reloadCurrentReport()">
-            <option value="7" selected>7 ngày qua</option>
-            <option value="14">14 ngày qua</option>
-            <option value="30">30 ngày qua</option>
+        <select id="reportDaysSelect" aria-label="Số ngày thống kê" hidden onchange="reloadCurrentReport()">
+            {% for days in [7,14,30] %}<option value="{{ days }}">{{ days }} ngày</option>{% endfor %}
         </select>
-
-        <button type="button" class="btn btn-primary btn-sm" onclick="reloadCurrentReport()">
-            🔄 Tải báo cáo
-        </button>
-    </div>
-</div>
-
-<!-- 4 Thẻ chỉ số tổng quan (KPI Cards) -->
-<div class="form-row" style="margin-bottom: 16px;">
-    <div class="card" style="margin-bottom: 0; background: #eff6ff; border-color: #bfdbfe;">
-        <div style="font-size: 12px; color: #1e40af; font-weight: 600;">⏱️ HÔM NAY ĐÃ DÙNG</div>
-        <div style="font-size: 22px; font-weight: 800; color: #1e3a8a; margin-top: 4px;">
-            <span id="kpiTodayUsed">--</span> <span style="font-size: 13px; font-weight: 600;">/ <span id="kpiTodayQuota">--</span> phút</span>
+        <div class="segmented" role="group" aria-label="Kỳ thống kê">
+            {% for days in [7,14,30] %}
+            <button type="button" class="segmented-btn" data-days="{{ days }}" onclick="selectReportDays({{ days }}, this)">{{ days }} ngày</button>
+            {% endfor %}
         </div>
+        <button type="button" class="btn-icon-toggle" onclick="reloadCurrentReport()" aria-label="Làm mới báo cáo" title="Làm mới báo cáo">{{ icon('refresh') }}</button>
     </div>
-    <div class="card" style="margin-bottom: 0; background: #f0fdf4; border-color: #bbf7d0;">
-        <div style="font-size: 12px; color: #166534; font-weight: 600;">📅 TỔNG 7 NGÀY GẦN NHẤT</div>
-        <div style="font-size: 22px; font-weight: 800; color: #14532d; margin-top: 4px;">
-            <span id="kpiWeeklyTotal">--</span> <span style="font-size: 13px; font-weight: 600;">phút (TB <span id="kpiDailyAvg">--</span>p/ngày)</span>
+    <div id="reportData">
+        <section class="metric-strip cols-4" aria-label="Chỉ số tổng quan">
+            <div class="metric-cell">
+                <div class="metric-label">Hôm nay</div>
+                <div class="metric-value"><span id="kpiTodayUsed">–</span><span class="metric-unit"> / <span id="kpiTodayQuota">–</span> phút</span></div>
+                <div class="metric-foot">Đã dùng / hạn mức</div>
+            </div>
+            <div class="metric-cell">
+                <div class="metric-label" id="kpiPeriodLabel">Tổng 7 ngày</div>
+                <div class="metric-value"><span id="kpiWeeklyTotal">–</span><span class="metric-unit"> phút</span></div>
+                <div class="metric-foot">TB <span id="kpiDailyAvg">–</span> phút/ngày</div>
+            </div>
+            <div class="metric-cell">
+                <div class="metric-label" id="kpiBlockedLabel">Lượt chặn (7 ngày)</div>
+                <div class="metric-value" id="kpiBlockedWeek">–</div>
+                <div class="metric-foot">Hôm nay <span id="kpiBlockedToday">–</span> lượt</div>
+            </div>
+            <div class="metric-cell">
+                <div class="metric-label">Yêu cầu gần đây</div>
+                <div class="metric-value" id="kpiRequestsCount">–</div>
+                <a class="metric-foot" href="#recentRequests">Xem chi tiết {{ icon('right') }}</a>
+            </div>
+        </section>
+        <div class="grid-2">
+            <section class="card">
+                <h2 class="card-title">Hoạt động theo ngày</h2>
+                <div class="chart-key"><span>Phút sử dụng</span><span class="line">Lượt chặn</span></div>
+                <div class="plot"><canvas id="dailyUsageChart" role="img" aria-label="Thời lượng và lượt chặn theo ngày"></canvas></div>
+            </section>
+            <section class="card">
+                <h2 class="card-title">Bốn tuần gần nhất</h2>
+                <div class="chart-key"><span class="weekly">Phút sử dụng mỗi tuần</span></div>
+                <div class="plot"><canvas id="weeklyUsageChart" role="img" aria-label="Thời lượng mỗi tuần"></canvas></div>
+            </section>
         </div>
-    </div>
-</div>
-
-<div class="form-row" style="margin-bottom: 16px;">
-    <div class="card" style="margin-bottom: 0; background: #fffbeb; border-color: #fde68a;">
-        <div style="font-size: 12px; color: #92400e; font-weight: 600;">🛡️ SỐ LẦN TẠM CHẶN (7 NGÀY)</div>
-        <div style="font-size: 22px; font-weight: 800; color: #b45309; margin-top: 4px;">
-            <span id="kpiBlockedWeek">--</span> <span style="font-size: 13px; font-weight: 600;">lần (hôm nay: <span id="kpiBlockedToday">--</span>)</span>
+        <details class="report-method">
+            <summary>Cách tính thời gian hôm nay {{ icon("right") }}</summary>
+            <p>Tổng quan hiển thị số phút máy của con gửi trong lần đồng bộ gần nhất. Báo cáo dùng số lớn hơn giữa số đó và tổng thời gian trong nhật ký hôm nay. Bạn và con xem cùng kết quả báo cáo.</p>
+        </details>
+        <div class="grid-2 top-lists">
+            <section class="card">
+                <h2 class="card-title">Top 10 ứng dụng</h2>
+                <p class="card-subtitle">Xếp theo số phút sử dụng.</p>
+                <div id="topAppsList" class="hairline-list">Đang tải…</div>
+            </section>
+            <section class="card">
+                <h2 class="card-title">Top 10 tên miền</h2>
+                <p class="card-subtitle">Chỉ ghi nhận tên miền, không lưu URL đầy đủ.</p>
+                <div id="topDomainsList" class="hairline-list">Đang tải…</div>
+            </section>
         </div>
+        <section class="card" id="recentRequests">
+            <div class="section-heading">
+                <h2>Yêu cầu gần đây</h2>
+                <a href="/requests-view">Xem tất cả {{ icon('arrow') }}</a>
+            </div>
+            <div id="reportRequestsList" class="hairline-list">Đang tải…</div>
+        </section>
     </div>
-    <div class="card" style="margin-bottom: 0; background: #f8fafc; border-color: #cbd5e1;">
-        <div style="font-size: 12px; color: #334155; font-weight: 600;">🙋 YÊU CẦU TỪ CON</div>
-        <div style="font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 4px;">
-            <span id="kpiRequestsCount">--</span> <span style="font-size: 13px; font-weight: 600;">yêu cầu gần đây</span>
+    <aside class="notice-strip eyecare-strip">
+        <img src="/static/img/eye-care-202020.webp" alt="Khung cửa sổ nhìn ra những ngọn đồi xanh dưới nắng sớm" class="eyecare-thumb" width="480" height="360" loading="lazy" decoding="async">
+        <div>
+            <h2>Quy tắc 20-20-20 cho học sinh tiểu học</h2>
+            <p>Sau mỗi 20 phút dùng máy tính, nhắc con nhìn ra xa khoảng 6 mét (20 feet) trong 20 giây.</p>
         </div>
-    </div>
+    </aside>
 </div>
-
-<!-- Gợi ý bảo vệ thị lực theo quy tắc 20-20-20 cho học sinh tiểu học (F3 Trang 8 PDF) -->
-<div class="card" style="background: #ecfeff; border-color: #a5f3fc; padding: 12px 16px;">
-    <div style="font-size: 13px; color: #0e7490; line-height: 1.5;">
-        👀 <strong>Góc bảo vệ đôi mắt (Quy tắc 20-20-20):</strong> Cứ mỗi <strong>20 phút</strong> học tập trên máy tính, bố mẹ hãy nhắc con nghỉ mắt <strong>20 giây</strong> và nhìn ra khoảng cách xa <strong>20 feet (~6 mét)</strong> để phòng ngừa mỏi mắt học đường nhé!
-    </div>
-</div>
-
-<!-- 1. Biểu đồ thời lượng theo từng ngày -->
-<div class="card">
-    <h3>📈 1. Biểu đồ thời lượng sử dụng &amp; số lần chặn theo ngày</h3>
-    <div style="width: 100%; overflow-x: auto;">
-        <canvas id="dailyUsageChart" width="660" height="240" style="width: 100%; max-width: 680px; height: 240px;"></canvas>
-    </div>
-</div>
-
-<!-- 2. Biểu đồ thời lượng tổng hợp theo tuần (4 tuần gần nhất — F3 Trang 8) -->
-<div class="card">
-    <h3>📊 2. Biểu đồ tổng hợp thời lượng theo tuần (4 tuần gần nhất)</h3>
-    <div style="width: 100%; overflow-x: auto;">
-        <canvas id="weeklyUsageChart" width="660" height="210" style="width: 100%; max-width: 680px; height: 210px;"></canvas>
-    </div>
-</div>
-
-<!-- 3. Top 10 Ứng dụng & Top 10 Tên miền (F3 Trang 8) -->
-<div class="form-row" style="align-items: start;">
-    <div class="card">
-        <h3>💻 3. Top 10 Ứng dụng (.exe)</h3>
-        <div id="topAppsList" style="font-size: 13px; color: #334155;">Đang tải...</div>
-    </div>
-    <div class="card">
-        <h3>🌐 4. Top 10 Tên miền (Website)</h3>
-        <div id="topDomainsList" style="font-size: 13px; color: #334155;">Đang tải...</div>
-    </div>
-</div>
-
-<!-- 5. Lịch sử yêu cầu của trẻ trên báo cáo (F3 Trang 8) -->
-<div class="card">
-    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
-        <h3 style="margin-bottom: 0;">🙋 5. Danh sách yêu cầu gần đây của con</h3>
-        <a href="/requests-view" class="btn btn-outline btn-sm" style="text-decoration: none;">Mở trang duyệt</a>
-    </div>
-    <div id="reportRequestsList" style="font-size: 13px; color: #334155;">Đang tải...</div>
-</div>
-
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js" onerror="window.__chartJsOffline = true;"></script>
-<script src="/static/js/charts.js"></script>
+<script src="/static/vendor/chart-4.4.2.umd.js" onerror="window.__chartJsOffline = true"></script>
+<script src="/static/js/charts.js?v=3"></script>
 <script>
+const reportDevice = document.getElementById("reportDeviceSelect");
+const reportDays = document.getElementById("reportDaysSelect");
+
+function selectReportDays(daysVal, btnEl) {
+    reportDays.value = String(daysVal);
+    reloadCurrentReport();
+}
+
 function reloadCurrentReport() {
-    const devEl = document.getElementById("reportDeviceSelect");
-    const daysEl = document.getElementById("reportDaysSelect");
-    const devId = devEl ? parseInt(devEl.value, 10) : 1;
-    const days = daysEl ? parseInt(daysEl.value, 10) : 7;
-    if (!Number.isNaN(devId) && devId > 0) {
-        loadUsageCharts(devId, days);
+    selectSegment(document.querySelector(`[data-days="${reportDays.value}"]`));
+    if (reportDevice.value) loadUsageCharts(Number(reportDevice.value), Number(reportDays.value));
+}
+
+async function downloadReportCsv() {
+    if (!reportDevice.value) return;
+    const id = reportDevice.value;
+    const days = reportDays.value;
+    try {
+        const res = await fetch(`/reports/${id}/export.csv?days=${days}`, {
+            credentials: "same-origin", headers: getAuthHeaders()
+        });
+        if (res.status === 401) return location.replace("/login");
+        if (!res.ok) throw new Error();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(await res.blob());
+        link.download = `ogk_report_device_${id}_${days}d.csv`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+        showBanner("error", "Không thể tải tệp CSV. Hãy thử lại.");
     }
 }
 
-function downloadReportCsv() {
-    const devEl = document.getElementById("reportDeviceSelect");
-    const daysEl = document.getElementById("reportDaysSelect");
-    const devId = devEl ? parseInt(devEl.value, 10) : 1;
-    const days = daysEl ? parseInt(daysEl.value, 10) : 7;
-    if (Number.isNaN(devId) || devId <= 0) return;
-    window.location.href = `/reports/${devId}/export.csv?days=${days}`;
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-    reloadCurrentReport();
-});
+reloadCurrentReport();
 </script>
 {% endblock %}

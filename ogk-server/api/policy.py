@@ -31,7 +31,7 @@ from models.policy import Policy
 from services.audit_service import record_audit_log
 from services.ws_manager import ws_manager
 from shared.constants import CMD_RELOAD_POLICY
-from shared.schemas import PolicyPayload
+from shared.schemas import PolicyPayload, WebFilter
 
 router = APIRouter()
 
@@ -156,6 +156,7 @@ def _policy_to_unsigned_dict(policy: Policy) -> Dict[str, Any]:
         "app_blacklist": list(policy.app_blacklist_json or []),
         "app_whitelist": list(policy.app_whitelist_json or []),
         "dns_blacklist": list(policy.dns_blacklist_json or []),
+        "web_filter": WebFilter.model_validate(policy.web_filter_json or {}).model_dump(),
         "app_blacklist_sha256": list(sha256_list),
         "safe_search_enabled": True if safe_search is None else bool(safe_search),
     }
@@ -330,6 +331,12 @@ async def update_device_policy(
         policy.app_whitelist_json = _clean_string_list(payload.app_whitelist)
     if "dns_blacklist" in fields_set:
         policy.dns_blacklist_json = _clean_string_list(payload.dns_blacklist, strip_dots=True)
+    if "web_filter" in fields_set:
+        # Merge partial API updates without losing a previously approved exception.
+        merged = {**(policy.web_filter_json or {}), **payload.web_filter.model_dump(exclude_unset=True)}
+        policy.web_filter_json = WebFilter.model_validate(merged).model_dump()
+    if set((policy.web_filter_json or {}).get("allowlist", [])) & set(policy.dns_blacklist_json or []):
+        raise HTTPException(status_code=422, detail="Một tên miền không thể nằm trong cả hai danh sách chặn và cho phép.")
     if "safe_search_enabled" in fields_set:
         policy.safe_search_enabled = bool(payload.safe_search_enabled)
 

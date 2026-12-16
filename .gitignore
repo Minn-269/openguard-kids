@@ -18,6 +18,7 @@ dist/
 
 # Biến môi trường & Khóa riêng tư TLS (chỉ giữ lại .env.example)
 .env
+web-feeds/
 certs/*.key
 certs/*.pem
 

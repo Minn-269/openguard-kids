@@ -114,6 +114,56 @@ python uninstall_cli.py --server https://127.0.0.1:8443 --ca-cert ..\..\certs\se
 
 ---
 
+### Bảo vệ web thông minh
+
+OpenGuard Kids có thể chặn tên miền chưa có trong danh sách của phụ huynh. Bộ lọc xử lý truy vấn tại [DNS Proxy của Agent](ogk-agent/service/dns_proxy.py). [Danh mục 220 tên miền](shared/domain_categories_200.json) vẫn dùng cho các nhóm có sẵn ở mục 04. Nhóm không phù hợp trong danh mục này chỉ chứa dữ liệu mô phỏng.
+
+#### Bật cho từng thiết bị
+
+1. Nâng cấp và khởi động lại cả Server, Agent và Tray UI. Lúc khởi động, Server tự thêm cột cấu hình và cột trạng thái vào SQLite hiện có. Các tùy chọn mới mặc định tắt.
+2. Vào **Chính sách**, chọn đúng máy của con, cuộn tới **05 · Bảo vệ web thông minh**. Nhấn **Dùng gợi ý** để chọn Family DNS, ba nhóm lọc, tự cập nhật và AI cục bộ. Xem lại các lựa chọn rồi nhấn **Lưu chính sách**. Nút gợi ý chỉ thay đổi bản nháp.
+3. Kiểm tra máy con đã nhận đúng phiên bản chính sách. Agent cần kết nối Internet để tải danh sách lần đầu. Sau nhịp đồng bộ tiếp theo, nhấn **Làm mới** để xem số tên miền và thời điểm tải của từng nhóm. “Chưa có dữ liệu đồng bộ” chưa xác nhận máy đang được bảo vệ.
+4. Nếu chỉ muốn duyệt từng trang, nhập **Tên miền được phép** trước khi bật **Chế độ nghiêm ngặt**. Duyệt riêng từng tên miền, kể cả tên miền đăng nhập, hình ảnh, video hoặc máy chủ gia đình nếu dùng tên miền riêng. Thử các trang học tập cần thiết trước khi giao máy cho con.
+
+**Điều kiện vận hành** — Truy vấn DNS của máy con phải đi qua Agent. Chạy Dashboard hoặc lưu chính sách không tự đổi DNS Windows. Kiểm tra địa chỉ mà Agent đang lắng nghe, mặc định là `127.0.0.1:53` qua UDP. Nếu cổng này bận và Agent dùng cổng dự phòng `5353`, DNS thông thường của hệ điều hành sẽ không tự chuyển sang đó. DNS riêng của ứng dụng, VPN, truy cập bằng IP hoặc kết quả đã lưu trong bộ nhớ đệm có thể làm giảm hiệu quả. Bản demo chỉ có Server và dữ liệu mẫu không lọc được lưu lượng của máy thật.
+
+#### Bốn lớp bảo vệ
+
+| Lớp | Cách hoạt động | Khi mất Internet |
+| --- | --- | --- |
+| [Cloudflare 1.1.1.1 for Families](https://developers.cloudflare.com/1.1.1.1/setup/) | Dùng `1.1.1.3` và `1.0.0.3` để lọc tên miền đã được nhận diện có nội dung người lớn, lừa đảo hoặc mã độc. Dịch vụ này có phân loại riêng, độc lập với ba công tắc nhóm trên máy. | Nếu cả hai máy chủ đều không trả lời, Agent trả lỗi DNS `SERVFAIL` cho truy vấn cần lọc, không chuyển sang DNS thường. |
+| [Danh sách HaGeZi](https://github.com/hagezi/dns-blocklists) | Ba nhóm độc lập gồm nội dung người lớn (NSFW), cờ bạc (Gambling Mini) và lừa đảo hoặc mã độc (Threat Intelligence Feeds Mini). So khớp cả tên miền và miền con. | Dùng bản đã tải và kiểm tra thành công gần nhất. Nhóm chưa tải được chưa có dữ liệu để so khớp. |
+| [AI cục bộ thử nghiệm](ogk-agent/service/domain_classifier.py) | Mô hình Naive Bayes học từ một tập nhỏ cụm từ mô phỏng, chỉ xét các từ trong tên miền và các nhóm đã chọn. Không gửi dữ liệu cho dịch vụ AI. | Chạy trên máy, kể cả khi chưa có danh sách. |
+| Chế độ nghiêm ngặt | Chỉ cho phép đúng các tên miền đã duyệt và các miền miễn chặn NT6. Tạm dừng các lớp lọc tự động và tải danh sách. | Vẫn kiểm tra được chính sách đã lưu. |
+
+Cập nhật danh sách chạy nền, tách khỏi từng truy vấn DNS. Agent tải tệp văn bản qua HTTPS từ `cdn.jsdelivr.net`, kiểm tra kích thước và định dạng, rồi thay bản cũ bằng thao tác đổi tên tệp. Agent kiểm tra mỗi giờ và tải lại các nhóm đã chọn khi bản lưu đủ 24 giờ. Khi tải lỗi, Agent giữ bản cũ và thử lại trong chu kỳ sau. Tắt tự cập nhật vẫn sử dụng bản lưu trong thư mục `web-feeds` cạnh cơ sở dữ liệu Agent. Các danh sách của bên thứ ba có thể thiếu hoặc phân loại sai.
+
+**Giới hạn của AI** — Từ chưa gặp không cung cấp bằng chứng. Khi có tín hiệu đặc trưng và điểm mô hình từ 0,66, Agent có thể cảnh báo. Chặn tự động cần điểm từ 0,92 và ít nhất hai từ đặc trưng khác nhau. Đây là ngưỡng thử nghiệm, chưa được hiệu chuẩn trên tập dữ liệu thực tế. Điểm này không phải tỷ lệ chính xác. Ví dụ kiểm thử an toàn khi bật nhóm cờ bạc và AI gồm `casino.example` (cảnh báo) và `casino-jackpot.example` (chặn). Lọc DNS [không phân biệt từng đường dẫn](https://developers.cloudflare.com/cloudflare-one/traffic-controls/get-started/http/), bài viết hoặc video trong cùng một tên miền.
+
+#### Thứ tự xử lý và chặn nhầm
+
+1. Luôn ưu tiên các miền miễn chặn NT6, gồm Tổng đài 111, các miền `.edu.vn` và `.gov.vn`. Quy tắc DNS qua HTTPS (DoH) và SafeSearch vẫn áp dụng cho các đích tương ứng.
+2. Cho phép đúng tên miền do phụ huynh duyệt, sau đó xét danh sách chặn thủ công và các miền con. Không thể lưu một tên miền giống hệt ở cả hai danh sách. Phê duyệt `hoc.example.org` không tự mở `video.hoc.example.org`.
+3. Trong chế độ nghiêm ngặt, chặn các tên miền còn lại. Nếu dùng bộ lọc tự động, Agent lần lượt kiểm tra danh sách đã tải, AI rồi Family DNS nếu bật. Cảnh báo AI không tự cắt truy cập. Family DNS vẫn có thể chặn tên miền đó.
+4. Xem **Hoạt động lọc gần đây** trong mục 05 để biết thời gian và lý do. Nhấn **Cho phép** rồi **Lưu chính sách** sau khi kiểm tra. Trẻ cũng có thể báo chặn nhầm qua Tray UI. Khi phụ huynh duyệt yêu cầu mở web, Server lưu ngoại lệ và tăng phiên bản chính sách. Muốn thu hồi, xóa dòng tương ứng khỏi danh sách cho phép rồi lưu lại. Nếu trước đó đã gỡ chặn thủ công, thêm lại quy tắc chặn khi cần.
+
+**Quyền riêng tư** — Bản ghi chặn và cảnh báo từ Agent lưu tối đa ba nhãn cuối của tên miền, không ghi URL đầy đủ, nội dung trang hay tin nhắn. Tên đã rút gọn được đánh dấu và không có nút mở nhanh trong mục 05. Nhật ký DNS có thể bao gồm truy vấn nền. Một truy vấn không chứng minh trẻ đã xem nội dung. Dịch vụ DNS nhận tên miền để phân giải qua UDP, kể cả khi Family DNS tắt và dùng DNS thông thường. CDN cung cấp danh sách có thể thấy IP và tệp được yêu cầu. Agent không gửi lịch sử duyệt web cho CDN.
+
+#### Kiểm tra với dữ liệu mô phỏng
+
+Chạy từ thư mục gốc sau khi cài thư viện Server và Agent. Các bài kiểm thử dùng tên miền giả lập, DNS giả lập và SQLite tạm, không thay đổi cấu hình mạng của máy.
+
+```powershell
+python -B tests/test_web_filter.py
+python -B tests/test_web_policy_sync.py
+```
+
+Để kiểm tra trực tiếp Agent đã chạy trên máy thử nghiệm, bật nhóm cờ bạc và AI, tắt chế độ nghiêm ngặt, lưu chính sách và chờ đồng bộ. Lệnh sau hỏi trực tiếp DNS Proxy cục bộ. Kết quả chặn mong đợi là `0.0.0.0`. Sau đó xem lý do trên Tray UI và Dashboard. Bước này chỉ xác minh Proxy, chưa xác minh mọi ứng dụng đều sử dụng nó.
+
+```powershell
+nslookup -type=A casino-jackpot.example 127.0.0.1
+```
+
 ## 4. Chạy Bộ Kiểm Thử Tự Động & Thực Nghiệm Hiệu Năng M4
 
 Đứng tại thư mục gốc `openguard-kids`, chạy lần lượt các bộ kiểm thử độc lập (tự tạo CSDL tạm riêng, không ảnh hưởng dữ liệu thật):

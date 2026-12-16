@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON
 from core.database import Base
 
 
@@ -22,4 +22,5 @@ class Device(Base):
     is_enrolled = Column(Boolean, default=False)
     used_minutes_today = Column(Integer, default=0)
     last_heartbeat_at = Column(DateTime, nullable=True)
+    feed_status_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

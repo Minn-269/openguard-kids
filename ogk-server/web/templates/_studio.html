@@ -1,0 +1,88 @@
+{# Small decorative objects. Share materials across the page. #}
+{% macro materials() %}
+<svg aria-hidden="true" width="0" height="0" class="studio-defs" focusable="false">
+    <defs>
+        {% for material, start, middle, end in [
+            ('glaze', '#a1ead8', '#40b7a7', '#11756e'),
+            ('glass', '#effef7', '#b1e3d9', '#6fbbb2'),
+            ('clay', '#ffffff', '#fffdf7', '#cbd8d5'),
+            ('oak', '#ffdbab', '#edb274', '#b9703e'),
+            ('honey', '#ffe1ab', '#ffb364', '#e37839'),
+            ('rim', '#a6c6c1', '#dde4de', '#92aaa6')
+        ] %}
+        <linearGradient id="studio-{{ material }}" x1=".1" y1="0" x2=".85" y2="1">
+            <stop stop-color="{{ start }}"/><stop offset=".52" stop-color="{{ middle }}"/><stop offset="1" stop-color="{{ end }}"/>
+        </linearGradient>
+        {% endfor %}
+        <radialGradient id="studio-shade">
+            <stop stop-color="#153d42" stop-opacity=".28"/>
+            <stop offset="1" stop-color="#153d42" stop-opacity="0"/>
+        </radialGradient>
+    </defs>
+</svg>
+{% endmacro %}
+
+{% macro object(kind) %}
+<svg aria-hidden="true" class="studio-object" viewBox="0 0 92 80" focusable="false">
+    <ellipse cx="46" cy="69" rx="46" ry="8" fill="url(#studio-shade)"/>
+    {% if kind == 'desktop' %}
+    <path d="M26 66L42 63L58 67V69L42 72 26 69Z" fill="url(#studio-rim)"/>
+    <path d="M37 50H47L50 65 58 67 42 70 26 67 35 65Z" fill="url(#studio-clay)"/>
+    <g transform="matrix(1 .096 0 1 7 5)">
+        <rect x="4" y="1" width="63" height="47" rx="6" fill="url(#studio-rim)"/>
+        <rect y="3" width="63" height="47" rx="6" fill="url(#studio-clay)" stroke="#c8d6d4"/>
+        <rect x="3.5" y="6.5" width="56" height="36" rx="3" fill="url(#studio-glass)"/>
+        <circle cx="42" cy="19" r="6" fill="#fff3c6"/>
+        <path fill="#56aa9c" d="M4 30Q16 21 33 30T59 27V39Q59 42 56 42H7Q4 42 4 39Z"/>
+        <path fill="#21847d" d="M12 42Q31 30 59 33V39Q59 42 56 42Z"/>
+        <path fill="#fff" opacity=".27" d="M4 10Q4 7 7 7H33L12 42H7Q4 42 4 39Z"/>
+        <circle cx="31" cy="46" r="1.4" fill="#7daaa4"/>
+    </g>
+    <path fill="url(#studio-glaze)" d="M73 57Q56 53 58 37Q72 38 73 57M72 57Q66 38 78 31Q86 43 72 57M71 57Q77 43 88 44Q86 56 71 57"/>
+    <path fill="url(#studio-oak)" d="M63 54Q73 51 83 54L80 68Q73 72 66 68Z"/>
+    <path d="M63 54Q73 57 83 54" stroke="#ffe7c9" fill="none"/>
+    {% elif kind == 'signal' %}
+    <rect x="19" y="54" width="54" height="15" rx="7" fill="url(#studio-rim)"/>
+    <rect x="19" y="52" width="54" height="12" rx="6" fill="url(#studio-clay)"/>
+    <ellipse cx="46" cy="55" rx="16" ry="4" fill="url(#studio-shade)"/>
+    <circle cx="45" cy="50" r="6.6" fill="url(#studio-glaze)" stroke="#209285" stroke-width=".6"/>
+    {% for y, stroke in [(3,'#187972'),(0,'url(#studio-glaze)')] %}
+    <path d="M16 23Q46 -2 76 23M27 35Q46 19 65 35" transform="translate(0 {{ y }})" fill="none" stroke-linecap="round" stroke-width="10" stroke="{{ stroke }}"/>
+    {% endfor %}
+    <path d="M15 21Q41 1 64 14M26 33Q44 20 56 27" fill="none" stroke="#ecffea" opacity=".52" stroke-linecap="round" stroke-width="2"/>
+    {% elif kind == 'letter' %}
+    <g transform="rotate(-8 45 40)">
+        <path fill="url(#studio-oak)" d="M13 30L41 9Q46 5 51 9L79 30V58Q79 65 72 65H20Q13 65 13 58Z"/>
+        <rect x="21" y="16" width="50" height="42" rx="5" fill="url(#studio-clay)" stroke="#e6d5ba"/>
+        <path fill="url(#studio-glaze)" d="M46 41C42 38 34 33 37 27Q41 21 46 27Q51 21 55 27C58 33 50 38 46 41Z"/>
+        <path fill="url(#studio-honey)" d="M13 30L46 50 79 30V58Q79 65 72 65H20Q13 65 13 58Z"/>
+        <path fill="url(#studio-oak)" d="M14 60L43 44Q46 42 49 44L78 60Q77 65 72 65H20Q15 65 14 60Z"/>
+        <path stroke="#ffe5ba" stroke-width="1.5" fill="none" d="M15 59L43 44Q46 42 49 44L77 59"/>
+    </g>
+    {% elif kind == 'clock' %}
+    <path d="M21 66L29 54H62L69 66Q46 72 21 66Z" fill="url(#studio-oak)"/>
+    <circle cx="49" cy="37" r="30" fill="#177a74"/>
+    <circle cx="44" cy="37" r="30" fill="url(#studio-glaze)"/>
+    <circle cx="44" cy="37" r="24.5" fill="url(#studio-clay)" stroke="#77b3ad"/>
+    <path stroke-linecap="round" stroke-width="3.6" stroke="#1b6765" fill="none" d="M44 22V37L55 43"/>
+    <circle cx="44" cy="37" r="4" fill="url(#studio-honey)"/>
+    {% elif kind == 'chart' %}
+    <rect x="10" y="56" width="72" height="12" rx="6" fill="url(#studio-rim)"/>
+    <rect x="10" y="54" width="72" height="10" rx="5" fill="url(#studio-clay)"/>
+    {% for x, y, material in [(18,34,'glass'), (38,10,'glaze'), (58,23,'honey')] %}
+        <rect x="{{ x }}" y="{{ y }}" width="16" height="{{ 60 - y }}" rx="5" fill="url(#studio-{{ material }})"/>
+        <path d="M{{ x + 3 }} {{ y + 7 }}q0 -4 4 -4" stroke="#fff" stroke-opacity=".6" stroke-width="2" stroke-linecap="round" fill="none"/>
+    {% endfor %}
+    {% elif kind == 'journal' %}
+    <g transform="rotate(8 46 40)">
+        <rect x="20" y="9" width="53" height="62" rx="6" fill="#14756f"/>
+        <rect x="20" y="6" width="51" height="62" rx="5" fill="url(#studio-clay)"/>
+        <rect x="18" y="4" width="51" height="60" rx="5" fill="url(#studio-glaze)"/>
+        <path d="M28 5V63" stroke="#187e77" opacity=".6" stroke-width="2"/>
+        <path d="M51 51H61V72L56 68L51 72Z" fill="url(#studio-honey)"/>
+        <rect x="36" y="16" width="24" height="13" rx="3" fill="url(#studio-clay)"/>
+        <path d="M40 22H56" stroke="#186458" stroke-width="2" stroke-linecap="round"/>
+    </g>
+    {% endif %}
+</svg>
+{% endmacro %}

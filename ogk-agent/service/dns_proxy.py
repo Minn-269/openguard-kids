@@ -11,12 +11,19 @@ import sys
 import threading
 import time
 from typing import List, Callable, Dict, Optional
-from dnslib import DNSRecord, DNSHeader, RR, A, QTYPE, RCODE
+from dnslib import DNSRecord, DNSError, RR, A, QTYPE, RCODE
 
 # Đảm bảo import được gói `shared` bất kể chạy từ thư mục nào
 _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
+
+from shared.web_policy import hostname
+from .domain_classifier import classify
+from .domain_feeds import DomainFeeds, SOURCES
+
+FAMILY_SERVERS = (("1.1.1.3", 53), ("1.0.0.3", 53))
+CATEGORY_NAMES = {"adult": "nội dung người lớn", "gambling": "cờ bạc", "threats": "lừa đảo hoặc mã độc"}
 
 _DEFAULT_PERMANENT_ALLOWLIST = [
     "tongdai111.vn",
@@ -105,12 +112,17 @@ class LocalDNSProxy:
         on_domain_blocked: Callable[[str, str], None] = None,
         safe_search_enabled: bool = True,
         block_doh_enabled: bool = True,
+        feed_directory=None,
+        on_domain_warning: Callable[[str, str], None] = None,
     ):
         self.listen_host = listen_host
         self.listen_port = listen_port
         self.upstream_dns = upstream_dns
         self.upstream_port = upstream_port
         self.on_domain_blocked = on_domain_blocked
+        self.on_domain_warning = on_domain_warning
+        self.feeds = DomainFeeds(feed_directory)
+        self.web_filter = {}
         self.safe_search_enabled: bool = bool(safe_search_enabled)
         self.block_doh_enabled: bool = bool(block_doh_enabled)
         self.doh_endpoints: List[str] = list(DEFAULT_DOH_ENDPOINTS)
@@ -126,6 +138,12 @@ class LocalDNSProxy:
         self.blocked_domains = [
             d.lower().strip().strip(".") for d in domains if d and d.strip().strip(".")
         ]
+
+    def configure_web_filter(self, options):
+        settings = dict(options or {})
+        settings["allowlist"] = frozenset(settings.get("allowlist", ()))
+        self.web_filter = settings
+        self.feeds.configure(settings)
 
     def set_safe_search(self, enabled: bool):
         """Bật/tắt chế độ cưỡng chế SafeSearch cho công cụ tìm kiếm (Google, Bing)."""
@@ -169,71 +187,80 @@ class LocalDNSProxy:
                 return True
         return False
 
-    def _find_matched_blocked_domain(self, qname: str) -> Optional[str]:
-        """Tìm tên miền gốc trong `self.blocked_domains` (hoặc `doh_endpoints`) khớp với `qname`."""
-        domain = qname.strip().lower().rstrip(".")
-        if not domain:
-            return None
-        # Nguyên tắc NT6: Tên miền miễn chặn vĩnh viễn không bao giờ bị chặn dù có trong blacklist
-        if self._is_permanently_allowed(domain):
-            return None
+    def _find_matched_blocked_domain(self, domain: str) -> Optional[str]:
+        """Match a manual rule after mandatory exemptions and the DoH check."""
         for blocked in self.blocked_domains:
             if domain == blocked or domain.endswith("." + blocked):
                 return blocked
-        if self.block_doh_enabled:
-            for doh_host in self.doh_endpoints:
-                if domain == doh_host or domain.endswith("." + doh_host):
-                    return doh_host
         return None
 
+    def _decision(self, domain):
+        """Return action, explanation and cooldown key. Bypass only for trusted names."""
+        options = self.web_filter
+        if self._is_permanently_allowed(domain):
+            return "allow", "", domain
+        if self.block_doh_enabled and any(domain == d or domain.endswith("." + d) for d in self.doh_endpoints):
+            return "doh", "", domain
+        if domain in options.get("allowlist", ()):
+            return "allow", "", domain
+        matched = self._find_matched_blocked_domain(domain)
+        if matched:
+            return "block", "Trang web bị giới hạn theo chính sách của phụ huynh", matched
+        if options.get("strict"):
+            return "block", "Chế độ nghiêm ngặt · Tên miền chưa được phụ huynh duyệt", domain
+
+        labels = domain.split(".")
+        suffixes = [".".join(labels[i:]) for i in range(len(labels) - 1)]
+        for key in SOURCES:
+            if not options.get(key):
+                continue
+            names = self.feeds.domains.get(key, ())
+            for suffix in suffixes:
+                if suffix in names:
+                    return "block", "Danh sách HaGeZi · " + CATEGORY_NAMES[key], suffix
+        if options.get("ai"):
+            result = classify(domain)
+            if result and options.get(result[0]):
+                category, action = result
+                return action, "AI cục bộ · Tên miền có dấu hiệu " + CATEGORY_NAMES[category], domain
+        return "forward", "", domain
+
     def _is_domain_blocked(self, qname: str) -> bool:
-        """
-        TODO [SV2 - Tuần 2]: Kiểm tra tên miền truy vấn (`qname`) có nằm trong `self.blocked_domains` không.
-        Lưu ý:
-          - `qname` từ `dnslib` thường có dấu chấm ở cuối (ví dụ: `'www.facebook.com.'`), cần `.rstrip('.')`.
-          - Nếu phụ huynh chặn `'facebook.com'`, phải chặn cả `'facebook.com'` lẫn mọi tên miền con
-            như `'www.facebook.com'`, `'m.facebook.com'` (kiểm tra `domain == blocked` hoặc `domain.endswith('.' + blocked)`).
-        """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
-        return self._find_matched_blocked_domain(qname) is not None
+        return self._decision(qname.strip().lower().rstrip("."))[0] in ("block", "doh")
+
+    def _notify(self, domain, reason, key, warning=False):
+        callback = self.on_domain_warning if warning else self.on_domain_blocked
+        if not callback:
+            return
+        try:
+            name = hostname(domain)
+        except ValueError:
+            return
+        if self._should_trigger_callback(("warning:" if warning else "block:") + key):
+            callback(name, reason)
 
     def _should_trigger_callback(self, clean_domain: str) -> bool:
         """
         Bộ lọc Cooldown (15 giây) chống spam sự kiện trùng lặp khi trình duyệt gửi
         nhiều gói tin DNS liên tiếp cho cùng một trang web bị chặn.
         """
-        matched_root = self._find_matched_blocked_domain(clean_domain)
-        cooldown_key = matched_root or clean_domain.strip().lower().rstrip(".")
+        cooldown_key = clean_domain.strip().lower().rstrip(".")
         now = time.monotonic()
         with self._lock:
             last_time = self._last_blocked_time.get(cooldown_key)
             if last_time is not None and (now - last_time) < self._cooldown_seconds:
                 return False
+            if len(self._last_blocked_time) >= 4096:
+                self._last_blocked_time.pop(next(iter(self._last_blocked_time)))
             self._last_blocked_time[cooldown_key] = now
             return True
 
     def _handle_dns_Packet(self, data: bytes, client_addr: tuple, sock: socket.socket):
-        """
-        TODO [SV2 - Tuần 2]: Phân tích gói tin DNS, chặn hoặc chuyển tiếp lên Upstream DNS.
-        Các bước thực hiện:
-          1. Dùng `request = DNSRecord.parse(data)` để đọc gói tin DNS của client.
-          2. Lấy tên miền được hỏi: `qname = str(request.q.qname)`.
-          3. Gọi `self._is_domain_blocked(qname)`:
-             - Nếu BỊ CHẶN:
-               + Tạo gói tin trả lời `reply = request.reply()`.
-               + Nếu truy vấn là bản ghi A (`request.q.qtype == QTYPE.A`), thêm câu trả lời:
-                 `reply.add_answer(RR(request.q.qname, QTYPE.A, rdata=A("0.0.0.0"), ttl=60))`
-               + Gửi trả client: `sock.sendto(reply.pack(), client_addr)`.
-               + Gọi callback `self.on_domain_blocked(qname, "Trang web bị giới hạn theo chính sách của phụ huynh")`.
-             - Nếu HỢP LỆ (Không bị chặn):
-               + Mở một UDP socket mới (`socket.AF_INET`, `socket.SOCK_DGRAM`), đặt `settimeout(3.0)`.
-               + Gửi `data` tới `(self.upstream_dns, self.upstream_port)`.
-               + Nhận `upstream_response, _ = upstream_sock.recvfrom(4096)`.
-               + Chuyển tiếp nguyên vẹn `upstream_response` về cho `client_addr` qua `sock.sendto(...)`.
-        """
-        # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+        """Apply the local decision before forwarding the single DNS question."""
         try:
             request = DNSRecord.parse(data)
+            if request.header.qr or len(request.questions) != 1:
+                return
             qname = str(request.q.qname)
             clean_domain = qname.strip().lower().rstrip(".")
 
@@ -244,28 +271,14 @@ class LocalDNSProxy:
                 sock.sendto(reply.pack(), client_addr)
                 return
 
-            # 2. Kiểm tra danh sách chặn (bao gồm cả điểm cuối DoH phổ biến khi `block_doh_enabled=True`)
-            if self._is_domain_blocked(qname):
+            action, reason, key = self._decision(clean_domain)
+            if action in ("block", "doh"):
                 reply = request.reply()
                 if request.q.qtype == QTYPE.A:
-                    reply.add_answer(
-                        RR(request.q.qname, QTYPE.A, rdata=A("0.0.0.0"), ttl=60)
-                    )
+                    reply.add_answer(RR(request.q.qname, QTYPE.A, rdata=A("0.0.0.0"), ttl=60))
                 sock.sendto(reply.pack(), client_addr)
-
-                # Không bật popup làm phiền trẻ đối với các truy vấn ngầm tới máy chủ DoH của trình duyệt
-                is_doh_probe = self.block_doh_enabled and any(
-                    clean_domain == d or clean_domain.endswith("." + d)
-                    for d in self.doh_endpoints
-                ) and not any(
-                    clean_domain == b or clean_domain.endswith("." + b)
-                    for b in self.blocked_domains
-                )
-                if not is_doh_probe and self.on_domain_blocked and self._should_trigger_callback(clean_domain):
-                    self.on_domain_blocked(
-                        clean_domain,
-                        "Trang web bị giới hạn theo chính sách của phụ huynh",
-                    )
+                if action == "block":
+                    self._notify(clean_domain, reason, key)
                 return
 
             # 3. Cưỡng chế SafeSearch cho công cụ tìm kiếm (F2 - Trang 7 PDF)
@@ -287,36 +300,46 @@ class LocalDNSProxy:
                     sock.sendto(reply.pack(), client_addr)
                     return
 
-            upstream_servers = [
-                (self.upstream_dns, self.upstream_port),
-            ]
-            if (self.upstream_dns, self.upstream_port) != ("1.1.1.1", 53):
-                upstream_servers.append(("1.1.1.1", 53))
-
-            upstream_response = None
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream_sock:
-                upstream_sock.settimeout(3.0)
-                for up_host, up_port in upstream_servers:
-                    try:
-                        upstream_sock.sendto(data, (up_host, up_port))
-                        upstream_response, _ = upstream_sock.recvfrom(4096)
-                        if upstream_response:
-                            break
-                    except (socket.timeout, OSError):
+            family = self.web_filter.get("family_dns") and action != "allow"
+            servers = FAMILY_SERVERS if family else (
+                (self.upstream_dns, self.upstream_port), ("1.1.1.1", 53)
+            )
+            for server in dict.fromkeys(servers):
+                try:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
+                        upstream.settimeout(3.0)
+                        upstream.connect(server)
+                        upstream.send(data)
+                        response = upstream.recv(65535)
+                    answer = DNSRecord.parse(response)
+                    if (not answer.header.qr or answer.header.id != request.header.id
+                            or answer.q != request.q or answer.header.rcode == RCODE.SERVFAIL):
                         continue
-
-            if upstream_response:
-                sock.sendto(upstream_response, client_addr)
+                except (OSError, DNSError):
+                    continue
+                sock.sendto(response, client_addr)
+                if family and any(rr.rtype in (QTYPE.A, QTYPE.AAAA) and str(rr.rdata) in ("0.0.0.0", "::")
+                                  for rr in answer.rr):
+                    self._notify(clean_domain, "Cloudflare Families · Phản hồi chặn từ bộ lọc DNS", key)
+                elif action == "warn":
+                    self._notify(clean_domain, reason, key, warning=True)
+                return
+            # Never bypass a failed Family resolver with unfiltered DNS.
+            reply = request.reply()
+            reply.header.rcode = RCODE.SERVFAIL
+            sock.sendto(reply.pack(), client_addr)
         except Exception as e:
             logger.debug(f"[DNSProxy] Lỗi khi xử lý gói tin DNS từ {client_addr}: {e}")
 
     def start_background(self):
         """Khởi chạy UDP Server lắng nghe tại 127.0.0.1:53 trên một luồng riêng."""
+        self.feeds.load_cache()
         self._running = True
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock = sock
         try:
             sock.bind((self.listen_host, self.listen_port))
+            self.listen_port = sock.getsockname()[1]
         except (PermissionError, OSError) as e:
             fallback_port = 5353
             logger.warning(
@@ -330,6 +353,7 @@ class LocalDNSProxy:
             self.listen_port = fallback_port
             sock.bind((self.listen_host, self.listen_port))
 
+        threading.Thread(target=self.feeds.run, name="ogk-feeds", daemon=True).start()
         while self._running:
             try:
                 data, addr = sock.recvfrom(4096)
@@ -344,6 +368,7 @@ class LocalDNSProxy:
     def stop(self):
         """Dừng máy chủ UDP DNS Proxy và giải phóng socket."""
         self._running = False
+        self.feeds.stop()
         if self._sock is not None:
             try:
                 self._sock.close()

@@ -519,6 +519,12 @@ class AgentSyncClient:
             "active_app": active_app,
             "events_batch": events_batch,
         }
+        feeds = getattr(getattr(self.policy_enforcer, "dns_proxy", None), "feeds", None)
+        if feeds is not None:
+            payload["feed_status"] = {
+                key: {"count": len(names), "updated_at": int(feeds.updated.get(key, 0))}
+                for key, names in feeds.domains.copy().items()
+            }
 
         verify_ssl: Any = self.ca_cert_path if (self.ca_cert_path and os.path.exists(self.ca_cert_path)) else False
         if verify_ssl is False and self.server_url.startswith("https://"):

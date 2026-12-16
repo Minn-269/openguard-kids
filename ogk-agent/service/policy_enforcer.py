@@ -27,6 +27,8 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from shared.web_policy import approved_host
+
 try:
     from shared import constants as _shared_constants
 except ImportError:
@@ -159,6 +161,8 @@ class PolicyEnforcer:
         dns_blacklist = self.current_policy.get("dns_blacklist", [])
         if hasattr(self.dns_proxy, "update_blocklist"):
             self.dns_proxy.update_blocklist(dns_blacklist)
+        if callable(getattr(self.dns_proxy, "configure_web_filter", None)):
+            self.dns_proxy.configure_web_filter(self.current_policy.get("web_filter"))
         safe_search = bool(self.current_policy.get("safe_search_enabled", True))
         if callable(getattr(self.dns_proxy, "set_safe_search", None)):
             self.dns_proxy.set_safe_search(safe_search)
@@ -739,6 +743,12 @@ class PolicyEnforcer:
                             if str(a).lower().strip() != clean_target
                         ]
                         self.current_policy["dns_blacklist"] = dns_list
+                        host = approved_host(clean_target)
+                        if host:
+                            options = self.current_policy.setdefault("web_filter", {})
+                            approved = options.setdefault("allowlist", [])
+                            if host not in approved:
+                                approved.append(host)
                         self.current_policy["app_blacklist"] = app_list
                         self._sync_dns_proxy_settings()
                     changed_local = True

@@ -1,84 +1,184 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% macro field(id, label, placeholder, autocomplete, symbol, min=1) %}
+<div class="form-group">
+    <label class="form-label" for="{{ id }}">{{ label }}</label>
+    <div class="input-with-action">
+        {{ icon(symbol) }}
+        <input type="{{ 'password' if symbol == 'lock' else 'text' }}" id="{{ id }}" class="form-input"
+               autocomplete="{{ autocomplete }}" placeholder="{{ placeholder }}" minlength="{{ min }}" required>
+        {% if symbol == "lock" %}
+        <button type="button" class="input-action-btn" onclick="togglePasswordField('{{ id }}')" aria-label="Hiện mật khẩu">
+            {{ icon('eye') }}{{ icon('eye-off') }}
+        </button>
+        {% endif %}
+    </div>
+</div>
+{% endmacro %}
 {% block content %}
-<div class="card">
-    <h2>Đăng nhập Phụ huynh</h2>
-    <form id="loginForm" style="margin-top: 12px;">
-        <div style="margin-bottom: 10px;">
-            <label>Tên đăng nhập</label>
-            <input type="text" id="loginUsername" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+<div class="auth-shell">
+    <section class="auth-editorial" aria-label="Triết lý OpenGuard Kids">
+        <div class="auth-intro">
+            <h1>Đồng hành cùng con,<br><span>minh bạch từng phút.</span></h1>
+            <p>Cùng con đặt giờ dùng máy tính và chọn nội dung web phù hợp trên Windows 10 và 11.</p>
+            <figure class="auth-visual-frame">
+                <img src="/static/img/login-hero.webp" width="1200" height="675" decoding="async" fetchpriority="high"
+                     alt="Góc học tập có máy tính, cốc xanh ngọc, khiên kính và đồng hồ cát trên bàn gỗ">
+            </figure>
         </div>
-        <div style="margin-bottom: 10px;">
-            <label>Mật khẩu</label>
-            <input type="password" id="loginPassword" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
+        <dl class="auth-principles" aria-label="Nguyên tắc minh bạch">
+            <dt>NT1</dt><dd>Con luôn thấy OpenGuard Kids trên máy.</dd>
+            <dt>NT2</dt><dd>Không chụp màn hình hay đọc tin nhắn.</dd>
+            <dt>NT3</dt><dd>Con có thể xin thêm giờ và nhận lời nhắn của bạn.</dd>
+            <dt>NT6</dt><dd>Luôn cho phép cổng trường học và Tổng đài 111.</dd>
+        </dl>
+    </section>
+    <section class="auth-form-panel" aria-label="Tài khoản phụ huynh">
+        <div class="segmented" role="tablist" aria-label="Tài khoản">
+            <button type="button" id="tabBtnLogin" class="segmented-btn active" role="tab" aria-selected="true" aria-controls="authPaneLogin" onclick="switchAuthTab('login')">Đăng nhập</button>
+            <button type="button" id="tabBtnRegister" class="segmented-btn" role="tab" aria-selected="false" aria-controls="authPaneRegister" tabindex="-1" onclick="switchAuthTab('register')">Đăng ký</button>
         </div>
-        <button type="submit" class="btn btn-primary">Đăng nhập</button>
-    </form>
-    <p id="loginMessage" style="margin-top: 10px; font-size: 14px;"></p>
+        <div id="authPaneLogin" role="tabpanel" aria-labelledby="tabBtnLogin">
+            <h2>Chào mừng trở lại</h2>
+            <p>Đăng nhập bằng tài khoản phụ huynh.</p>
+            <form id="loginForm">
+                {{ field("loginUsername", "Tên đăng nhập", "Nhập tên đăng nhập", "username", "user") }}
+                {{ field("loginPassword", "Mật khẩu", "Nhập mật khẩu", "current-password", "lock") }}
+                <button type="submit" id="loginSubmitBtn" class="btn btn-primary">Đăng nhập {{ icon("arrow") }}</button>
+            </form>
+            <p id="loginMessage" role="status"></p>
+            <div class="separator">hoặc</div>
+            <button type="button" class="btn btn-outline" onclick="fillAndLoginDemo()">{{ icon("play") }} Đăng nhập nhanh Demo</button>
+            <div class="demo-caption">Tài khoản mẫu <span class="mono">phuhuynh_demo</span></div>
+        </div>
+        <div id="authPaneRegister" role="tabpanel" aria-labelledby="tabBtnRegister" hidden>
+            <h2>Tạo tài khoản</h2>
+            <p>Dùng một tài khoản cho các thiết bị của con.</p>
+            <form id="registerForm">
+                {{ field("regFullName", "Họ và tên phụ huynh", "Nhập họ và tên", "name", "user") }}
+                {{ field("regUsername", "Tên đăng nhập", "Ít nhất 3 ký tự", "username", "user", 3) }}
+                {{ field("regPassword", "Mật khẩu", "Ít nhất 10 ký tự", "new-password", "lock", 10) }}
+                <button type="submit" class="btn btn-primary">Tạo tài khoản {{ icon("arrow") }}</button>
+            </form>
+            <p id="regMessage" role="status"></p>
+        </div>
+    </section>
 </div>
-
-<div class="card">
-    <h2>Đăng ký tài khoản mới</h2>
-    <form id="registerForm" style="margin-top: 12px;">
-        <div style="margin-bottom: 10px;">
-            <label>Họ và tên phụ huynh</label>
-            <input type="text" id="regFullName" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
-        </div>
-        <div style="margin-bottom: 10px;">
-            <label>Tên đăng nhập</label>
-            <input type="text" id="regUsername" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
-        </div>
-        <div style="margin-bottom: 10px;">
-            <label>Mật khẩu</label>
-            <input type="password" id="regPassword" required style="width: 100%; padding: 10px; margin-top: 4px; border: 1px solid #cbd5e1; border-radius: 6px;">
-        </div>
-        <button type="submit" class="btn btn-success">Đăng ký tài khoản</button>
-    </form>
-    <p id="regMessage" style="margin-top: 10px; font-size: 14px;"></p>
-</div>
-
 <script>
+function switchAuthTab(mode) {
+    const isLogin = mode === "login";
+    document.getElementById("authPaneLogin").hidden = !isLogin;
+    document.getElementById("authPaneRegister").hidden = isLogin;
+    document.querySelectorAll('[role="tab"]').forEach(tab => {
+        const active = (tab.id === "tabBtnLogin") === isLogin;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-selected", String(active));
+        tab.tabIndex = active ? 0 : -1;
+    });
+    document.querySelectorAll('.input-with-action input[type="text"][autocomplete$="password"]').forEach(input => togglePasswordField(input.id));
+}
+
+document.querySelector('[role="tablist"]').addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const tab = document.querySelector('[role="tab"][aria-selected="false"]');
+    tab.click();
+    tab.focus();
+});
+
+function togglePasswordField(id) {
+    const input = document.getElementById(id);
+    const visible = input.type === "password";
+    input.type = visible ? "text" : "password";
+    input.nextElementSibling.setAttribute("aria-label", visible ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+}
+
+function fillAndLoginDemo() {
+    switchAuthTab("login");
+    document.getElementById("loginUsername").value = "phuhuynh_demo";
+    document.getElementById("loginPassword").value = "MatKhauAnToan123!";
+    document.getElementById("loginForm").requestSubmit();
+}
+
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const msgEl = document.getElementById("loginMessage");
-    const res = await fetch("/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            username: document.getElementById("loginUsername").value,
-            password: document.getElementById("loginPassword").value
-        })
-    });
-    const data = await res.json();
-    if (res.ok && data.access_token) {
-        localStorage.setItem("access_token", data.access_token);
-        msgEl.style.color = "#16a34a";
-        msgEl.textContent = "Đăng nhập thành công! Đang chuyển hướng...";
-        window.location.href = "/";
-    } else {
-        msgEl.style.color = "#dc2626";
-        msgEl.textContent = data.detail || "Sai tài khoản hoặc mật khẩu.";
+    const btn = document.getElementById("loginSubmitBtn");
+    if (btn.disabled) return;
+    btn.disabled = true;
+    msgEl.style.color = "var(--muted)";
+    msgEl.textContent = "Đang xác thực...";
+
+    try {
+        const res = await fetch("/auth/login", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "XMLHttpRequest"
+            },
+            body: JSON.stringify({
+                username: document.getElementById("loginUsername").value.trim(),
+                password: document.getElementById("loginPassword").value
+            })
+        });
+        const data = await res.json();
+        if (res.ok && data.access_token) {
+            try { localStorage.removeItem("access_token"); } catch {}
+            msgEl.style.color = "var(--safe)";
+            msgEl.textContent = "Đăng nhập thành công. Đang mở trang tổng quan…";
+            window.location.href = "/";
+        } else {
+            msgEl.style.color = "var(--danger)";
+            msgEl.textContent = data.detail || "Sai tên đăng nhập hoặc mật khẩu.";
+            if (btn) btn.disabled = false;
+        }
+    } catch (err) {
+        msgEl.style.color = "var(--danger)";
+        msgEl.textContent = "Không thể kết nối máy chủ: " + err;
+        if (btn) btn.disabled = false;
     }
 });
 
 document.getElementById("registerForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const msgEl = document.getElementById("regMessage");
-    const res = await fetch("/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            full_name: document.getElementById("regFullName").value,
-            username: document.getElementById("regUsername").value,
-            password: document.getElementById("regPassword").value
-        })
-    });
-    const data = await res.json();
-    if (res.ok) {
-        msgEl.style.color = "#16a34a";
-        msgEl.textContent = "Đăng ký thành công! Bạn có thể đăng nhập ngay phía trên.";
-    } else {
-        msgEl.style.color = "#dc2626";
-        msgEl.textContent = data.detail || "Đăng ký thất bại.";
+    msgEl.style.color = "var(--muted)";
+    msgEl.textContent = "Đang khởi tạo tài khoản...";
+
+    try {
+        const res = await fetch("/auth/register", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Requested-With": "XMLHttpRequest"
+            },
+            body: JSON.stringify({
+                full_name: document.getElementById("regFullName").value.trim(),
+                username: document.getElementById("regUsername").value.trim(),
+                password: document.getElementById("regPassword").value
+            })
+        });
+        const data = await res.json();
+        if (res.ok) {
+            msgEl.style.color = "var(--safe)";
+            msgEl.textContent = "Tạo tài khoản thành công. Đang chuyển sang Đăng nhập...";
+            document.getElementById("loginUsername").value = document.getElementById("regUsername").value.trim();
+            document.getElementById("registerForm").reset();
+            document.getElementById("loginPassword").value = "";
+            setTimeout(() => {
+                switchAuthTab("login");
+                document.getElementById("loginPassword").focus();
+                msgEl.textContent = "";
+            }, 800);
+        } else {
+            msgEl.style.color = "var(--danger)";
+            msgEl.textContent = data.detail || "Đăng ký thất bại (mật khẩu cần tối thiểu 10 ký tự).";
+        }
+    } catch (err) {
+        msgEl.style.color = "var(--danger)";
+        msgEl.textContent = "Lỗi kết nối: " + err;
     }
 });
 </script>

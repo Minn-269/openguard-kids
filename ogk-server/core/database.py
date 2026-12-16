@@ -45,4 +45,13 @@ def init_db():
     import models.audit_log  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    # create_all only creates missing tables. Upgrade existing SQLite installations too.
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = conn.exec_driver_sql("PRAGMA table_info(policies)")
+        if "web_filter_json" not in {row[1] for row in columns}:
+            conn.exec_driver_sql("ALTER TABLE policies ADD COLUMN web_filter_json JSON DEFAULT '{}'")
+        columns = conn.exec_driver_sql("PRAGMA table_info(devices)")
+        if "feed_status_json" not in {row[1] for row in columns}:
+            conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN feed_status_json JSON")
     print("[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trong SQLite trung tâm (chế độ WAL đã bật).")

@@ -713,6 +713,15 @@ def show_transparency_window(
         if sha_count > 0:
             app_bl_text += f" (+{sha_count} chữ ký tệp SHA-256)"
         dns_bl_text = ", ".join(dns_bl) if dns_bl else "Không có trang web nào trong danh sách giới hạn"
+        web = restrictions.get("web_filter") or {}
+        names = {"family_dns": "Cloudflare Families", "adult": "người lớn", "threats": "lừa đảo, mã độc",
+                 "gambling": "cờ bạc", "ai": "AI trên máy", "strict": "chỉ mở trang được duyệt",
+                 "auto_update": "cập nhật danh sách tự động"}
+        enabled = [value for key, value in names.items() if web.get(key)]
+        if enabled:
+            dns_bl_text += "\nBảo vệ web · " + ", ".join(enabled)
+        if web.get("allowlist"):
+            dns_bl_text += "\nĐã được duyệt · " + ", ".join(web["allowlist"])
 
         lists_card = tk.Frame(
             usage_body,

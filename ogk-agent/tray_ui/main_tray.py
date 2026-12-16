@@ -442,6 +442,9 @@ class OGKTrayApp:
             self._seen_event_keys.add(key)
 
             ev_type = str(ev.get("event_type", "")).upper()
+            if ev_type == "WEB_WARNING":
+                self._show_balloon("Lưu ý khi mở trang web", f"{ev.get('target_name')} · {ev.get('reason')}")
+                continue
             if ev_type not in BLOCKABLE_POPUP_EVENT_TYPES:
                 continue
 
@@ -452,7 +455,7 @@ class OGKTrayApp:
                     target_name=t,
                     reason=r,
                     on_request_unlock_callback=lambda target_to_unlock=t: self._open_request_dialog(
-                        default_target=target_to_unlock
+                        default_target="" if "đã rút gọn" in r else target_to_unlock
                     ),
                     rule_setter="Bố/Mẹ đã thiết lập quy tắc này trên OpenGuard Kids",
                     event_type=et,

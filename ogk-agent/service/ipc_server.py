@@ -278,6 +278,7 @@ class LocalIPCServer:
                 "app_blacklist_sha256_count": len(policy.get("app_blacklist_sha256", []) or []),
                 "app_whitelist": list(policy.get("app_whitelist", [])),
                 "dns_blacklist": list(policy.get("dns_blacklist", [])),
+                "web_filter": dict(policy.get("web_filter") or {}),
                 "safe_search_enabled": bool(policy.get("safe_search_enabled", True)),
             },
             "permanent_allowlist_domains": permanent_allowlist,
