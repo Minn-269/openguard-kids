@@ -59,7 +59,7 @@ flowchart LR
 ```
 
 ### Luồng dữ liệu chính (End-to-End Flow)
-1. **Ghép nối thiết bị (Enrollment):** Phụ huynh tạo mã 8 ký tự có hiệu lực 10 phút (`POST /enroll/create-code`) → Máy Con chạy `enroll_cli.py` (qua `chay_may_con.bat`) gửi mã + `device_fingerprint` (`MachineGuid` băm SHA-256) lên `POST /enroll/verify` → nhận `device_id`, `access_token` (15 phút) và `refresh_token`, mã hóa bằng **AES-256-GCM + Windows DPAPI** lưu vào `agent_config.json`.
+1. **Ghép nối thiết bị (Enrollment):** Phụ huynh tạo mã 8 ký tự có hiệu lực 10 phút (`POST /enroll/create-code`) → Máy Con chạy `enroll_cli.py` (qua `scripts/chay_may_con.bat`) gửi mã + `device_fingerprint` (`MachineGuid` băm SHA-256) lên `POST /enroll/verify` → nhận `device_id`, `access_token` (15 phút) và `refresh_token`, mã hóa bằng **AES-256-GCM + Windows DPAPI** lưu vào `agent_config.json`.
 2. **Thực thi chính sách Offline-First (mỗi 2 giây):** `PolicyEnforcer` đọc Policy đã kiểm tra chữ ký **HMAC-SHA256** từ `agent_cache.db`, đồng thời chạy `ScreenTimeCounter`, `AppController` và `LocalDNSProxy` ngay cả khi mất mạng.
 3. **Đồng bộ định kỳ & Chống trùng (mỗi 60 giây):** `AgentSyncClient` gửi lô sự kiện từ `offline_events_queue` (mỗi sự kiện có `idempotency_key` UUID4) qua `POST /events/heartbeat`, nhận `server_time` để kiểm tra lệch giờ BIOS (M6) và cập nhật nóng Policy mới nếu `version` tăng.
 4. **Điều khiển khẩn & Đối thoại 2 chiều (< 5 giây):** Kênh `wss://.../commands/ws/{device_id}` duy trì kết nối liên tục với `ping_interval=20s` và `exponential backoff` (`2s → 30s`). Khi phụ huynh bấm **Khóa máy / Thưởng giờ / Duyệt yêu cầu**, Server đẩy gói lệnh JSON xuống Agent ngay lập tức.
@@ -71,7 +71,7 @@ flowchart LR
 ### 3.1. Lọc Web tầng Ứng dụng — Local DNS Proxy (UDP Cổng 53)
 - **Tệp nguồn:** `ogk-agent/service/dns_proxy.py`, `ogk-agent/service/network_guard.py`, `ogk-agent/service/domain_feeds.py`, `ogk-agent/service/domain_classifier.py`, `shared/web_policy.py`.
 - **Cơ chế hoạt động:**
-  1. `WindowsDNSGuard` (`network_guard.py`) sao lưu cấu hình DNS gốc của các card mạng Windows đang hoạt động, chuyển DNS hệ thống về `127.0.0.1` và đảm bảo **tự động khôi phục DNS gốc** khi dừng Agent (`tat_may_con.bat` hoặc xử lý tín hiệu tắt dịch vụ) để không làm mất mạng máy trẻ.
+  1. `WindowsDNSGuard` (`network_guard.py`) sao lưu cấu hình DNS gốc của các card mạng Windows đang hoạt động, chuyển DNS hệ thống về `127.0.0.1` và đảm bảo **tự động khôi phục DNS gốc** khi dừng Agent (`scripts/tat_may_con.bat` hoặc xử lý tín hiệu tắt dịch vụ) để không làm mất mạng máy trẻ.
   2. `LocalDNSProxy` mở socket UDP tại `127.0.0.1:53` (fallback `5353` nếu cổng 53 bận trong môi trường test), dùng `dnslib` phân tích gói `DNSRecord` (truy vấn `A`, `AAAA`, `HTTPS/SVCB`).
   3. **Thứ tự quyết định 6 tầng (Priority Pipeline):**
      - *Tầng 1 — Hạ tầng & NT6:* Luôn cho qua `server_hostname` (và subdomain `*.server_hostname` để không tự chặn kết nối về Máy Cha/Render) cùng danh sách vĩnh viễn NT6 (`*.edu.vn`, `*.gov.vn`, `tongdai111.vn`, `baovetreem.gov.vn`, `moet.gov.vn`).
@@ -102,11 +102,11 @@ flowchart LR
 - **Lý do kiến trúc:** Trên Windows, Windows Service chạy ở **Session 0** (cách ly GUI), còn giao diện cho trẻ chạy ở **User Session 1+**. Hai tiến trình giao tiếp qua TCP loopback `127.0.0.1:49152` với giao thức JSON-lines (`GET_STATUS`, `GET_TRANSPARENCY_INFO`, `GET_NT5_SERVER_DATA`, `SUBMIT_ACCESS_REQUEST`), xác thực bằng `Local Token` ngẫu nhiên 192-bit lưu ở `ipc_token.txt` (chỉ đọc với `Users`, so sánh bằng `hmac.compare_digest`).
 
 ### 3.5. Triển khai Đa mạng: Giải bài toán NAT / CGNAT & Chứng chỉ TLS
-- **Tệp nguồn:** `render.yaml`, `ogk-server/main.py`, `ogk-server/core/config.py`, `ogk-server/core/rate_limit.py`, `ogk-server/api/auth.py`, `ogk-agent/installer/enroll_cli.py`, `ogk-agent/service/sync_client.py`, `chay_may_cha_internet.ps1`, `chay_may_con.ps1`.
+- **Tệp nguồn:** `render.yaml`, `ogk-server/main.py`, `ogk-server/core/config.py`, `ogk-server/core/rate_limit.py`, `ogk-server/api/auth.py`, `ogk-agent/installer/enroll_cli.py`, `ogk-agent/service/sync_client.py`, `scripts/lib/chay_may_cha_internet.ps1`, `scripts/lib/chay_may_con.ps1`.
 - **3 chế độ mạng được thiết kế thống nhất trên 1 bộ mã nguồn:**
-  1. **LAN / Hotspot (Phòng Lab, 0% công cụ ngoài):** `ogk-server` tự chạy HTTPS TLS 1.2+ cổng `8443` với chứng chỉ tự ký `server.crt`; `chay_may_con.ps1` tự tải chứng chỉ công khai từ Máy Cha để ghim TLS (Certificate Pinning).
+  1. **LAN / Hotspot (Phòng Lab, 0% công cụ ngoài):** `ogk-server` tự chạy HTTPS TLS 1.2+ cổng `8443` với chứng chỉ tự ký `server.crt`; `scripts/lib/chay_may_con.ps1` tự tải chứng chỉ công khai từ Máy Cha để ghim TLS (Certificate Pinning).
   2. **Cloud Server / Render / VPS (Khác mạng thực tế, 0% `cloudflared`):** Đưa `ogk-server` lên Render (`render.yaml`, URL công khai `https://openguard-kids-server.onrender.com`). Reverse Proxy biên kết cuối TLS chuẩn CA; Uvicorn chạy với `--proxy-headers --forwarded-allow-ips="*"`, đọc IP thật từ `X-Forwarded-For` / `CF-Connecting-IP`, tự bật cờ Cookie `Secure` khi thấy `X-Forwarded-Proto: https`. Phía Agent tự nhận diện tên miền HTTPS công khai (`is_public_https_url`) và xác thực bằng kho chứng chỉ hệ thống (`--cert system`, `ssl.create_default_context()`).
-  3. **Cloudflare Quick Tunnel (Test nhanh khác mạng trên 2 laptop không có VPS):** `chay_may_cha_internet.bat` mở đường hầm Reverse Proxy vượt CGNAT/Firewall trường học, cấp link `https://*.trycloudflare.com`.
+  3. **Cloudflare Quick Tunnel (Test nhanh khác mạng trên 2 laptop không có VPS):** `scripts/chay_may_cha_internet.bat` mở đường hầm Reverse Proxy vượt CGNAT/Firewall trường học, cấp link `https://*.trycloudflare.com`.
 
 ---
 
@@ -136,7 +136,7 @@ Cả giao diện Web Máy Cha và ứng dụng Desktop Máy Con được đồng
    - Biểu đồ Chart.js (7 ngày, 4 tuần, Top 10) trong `charts.js` + trang mô phỏng Máy Con trên trình duyệt (`/child-demo`).
 2. **Ứng dụng Desktop Máy Con V2 (`ogk-agent/tray_ui/`):**
    - Không cần cài thêm framework nặng (giữ nguyên `requirements.txt` gọn nhẹ): xây dựng bộ thành phần bo góc 10–14px chống răng cưa 2x bằng Pillow FreeType + nạp riêng 4 trọng lượng font **`Inter` TTF** vào tiến trình Windows qua `AddFontResourceExW` (`FR_PRIVATE`) kết hợp **Per-Monitor DPI Awareness** (`theme.py`), giải quyết triệt để lỗi mờ chữ và cắt nút ở mức phóng đại 125%–175% Windows.
-   - Gồm 5 màn hình tinh gọn: **Trang chủ Máy Con** (`home_window.py` / `mo_giao_dien_may_con.py`), **Thông báo chặn NT4** (`block_popup.py`), **Gửi yêu cầu NT3** với 3 thẻ chọn radio bo góc & 3 chip gợi ý nhanh (`request_dialog.py`), **Góc minh bạch NT5** với thanh tab viên thuốc 3 mục (`transparency_window.py`), và **System Tray + Popup phản hồi Bố/Mẹ** tự bật chấm đỏ `#E11D48` khi có yêu cầu chờ duyệt hoặc phản hồi mới (`main_tray.py`).
+   - Gồm 5 màn hình tinh gọn: **Trang chủ Máy Con** (`home_window.py` / `scripts/lib/mo_giao_dien_may_con.py`), **Thông báo chặn NT4** (`block_popup.py`), **Gửi yêu cầu NT3** với 3 thẻ chọn radio bo góc & 3 chip gợi ý nhanh (`request_dialog.py`), **Góc minh bạch NT5** với thanh tab viên thuốc 3 mục (`transparency_window.py`), và **System Tray + Popup phản hồi Bố/Mẹ** tự bật chấm đỏ `#E11D48` khi có yêu cầu chờ duyệt hoặc phản hồi mới (`main_tray.py`).
 
 ---
 
@@ -152,9 +152,9 @@ Cả giao diện Web Máy Cha và ứng dụng Desktop Máy Con được đồng
 | `ogk-agent/service/*` | Lõi dịch vụ nền Windows: `win_service.py`, `dns_proxy.py`, `network_guard.py`, `domain_feeds.py`, `domain_classifier.py`, `app_controller.py`, `screentime_counter.py`, `policy_enforcer.py`, `local_cache.py`, `sync_client.py`, `ipc_server.py`. |
 | `ogk-agent/tray_ui/*` | Giao diện Desktop Máy Con V2 (`main_tray.py`, `ipc_client.py`, `notifications.py`, `views/theme.py`, `home_window.py`, `block_popup.py`, `request_dialog.py`, `transparency_window.py`, `assets/fonts/Inter-*.ttf`). |
 | `ogk-agent/installer/*` | Trình ghép nối CLI (`enroll_cli.py`), gỡ cài đặt có xác thực phụ huynh (`uninstall_cli.py`), cài Windows Service (`install_service.bat`) và phân quyền NTFS (`set_acl.ps1`). |
-| `render.yaml`, `chay_may_con.*`, `chay_may_cha_internet.*`, `mo_giao_dien_may_con.*`, `tat_may_con.*` | Cấu hình Blueprint triển khai Render Cloud và bộ kịch bản khởi chạy/dọn dẹp 1 chạm trên Windows. |
+| `render.yaml`, `scripts/*` (`scripts/lib/*`) | Cấu hình Blueprint triển khai Render Cloud và bộ kịch bản khởi chạy/dọn dẹp 1 chạm trên Windows. |
 | `tests/*` | 7 bộ kiểm thử tự động & đo hiệu năng (`test_stage3_sync.py`, `test_stage4_realtime.py`, `test_stage5_quan.py`, `test_stage5_minh.py`, `test_internet_safety.py`, `test_web_filter.py`, `test_web_policy_sync.py`, `benchmark_m4_full.py`). |
-| `docs/*` | Tài liệu nền sẵn có để trích dẫn trực tiếp: `KIEN_TRUC.md`, `THREATMODEL.md`, `PRIVACY.md`, `AI_USAGE.md`, `BaoCaoKyThuatMang_M3_M5.md`, `BaoCaoKyThuatMang_M4.md`, `HUONG_DAN_2_MAY_KHAC_MANG.md`, `HUONG_DAN_DEPLOY_RENDER.md`. |
+| `docs/*` | Tài liệu nền sẵn có để trích dẫn trực tiếp: `KIEN_TRUC.md`, `THREATMODEL.md`, `PRIVACY.md`, `AI_USAGE.md`, `BaoCaoKyThuatMang_M3_M5.md`, `BaoCaoKyThuatMang_M4.md`, `guides/HUONG_DAN_2_MAY_KHAC_MANG.md`, `guides/HUONG_DAN_DEPLOY_RENDER.md`. |
 
 ---
 

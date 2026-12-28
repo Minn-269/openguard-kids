@@ -21,7 +21,7 @@ if (-not $isAdmin) {
     exit 0
 }
 
-$RootDir = Split-Path -Parent $PSCommandPath
+$RootDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 $AgentDir = Join-Path $RootDir "ogk-agent"
 $CertsDir = Join-Path $RootDir "certs"
 $ConfigFile = Join-Path $AgentDir "agent_data\agent_config.json"
@@ -92,7 +92,7 @@ if ($needEnroll) {
     if (-not $tcp.TcpTestSucceeded) {
         Write-Host "[LOI] Khong ket noi duoc toi ${serverIp}:${serverPort}!" -ForegroundColor Red
         Write-Host "      Hay kiem tra:" -ForegroundColor Yellow
-        Write-Host "      - Neu chay khac mang: May Cha dang mo chay_may_cha_internet.bat va link https://*.trycloudflare.com con hoat dong?"
+        Write-Host "      - Neu chay khac mang: May Cha dang mo scripts\chay_may_cha_internet.bat va link https://*.trycloudflare.com con hoat dong?"
         Write-Host "      - Neu chay cung mang LAN: 2 may chung Hotspot va May Cha da mo Firewall cong 8443 chua?"
         Read-Host "Nhan Enter de thoat"
         exit 1

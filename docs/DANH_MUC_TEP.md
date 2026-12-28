@@ -4,7 +4,7 @@
 
 Danh mục gồm **116 tệp** của dự án sau khi dọn dẹp. Chọn tên tệp để mở mã hoặc tài nguyên tương ứng. Các thư mục chứa dữ liệu lúc chạy, môi trường ảo và khóa cá nhân được mô tả riêng trong [phần lưu trữ](KIEN_TRUC.md#du-lieu).
 
-Các tài liệu trong `PHÂN CÔNG/` và báo cáo thực nghiệm phản ánh từng giai đoạn. Khi cần xác định hành vi hiện tại, đối chiếu mã và kiểm thử của thành phần đó.
+Các tài liệu trong `docs/phan_cong/` và báo cáo thực nghiệm phản ánh từng giai đoạn. Khi cần xác định hành vi hiện tại, đối chiếu mã và kiểm thử của thành phần đó.
 
 1. [Dự án, môi trường và hợp đồng chung](#du-an)
 2. [Máy chủ điều phối](#server)
@@ -24,7 +24,19 @@ Các tài liệu trong `PHÂN CÔNG/` và báo cáo thực nghiệm phản ánh 
 | [`.gitignore`](../.gitignore) | Loại tệp sinh khi chạy và thông tin riêng khỏi danh sách Git tự phát hiện. | Áp dụng cho môi trường ảo, bộ nhớ đệm, SQLite, dữ liệu Agent, khóa và chứng chỉ cục bộ. |
 | [`README.md`](../README.md) | Điểm bắt đầu để cài đặt, xem Dashboard mẫu và thử từng thành phần. | Liên kết đến hướng dẫn bộ lọc, lệnh kiểm thử và hai tài liệu kiến trúc. |
 | [`pyproject.toml`](../pyproject.toml) | Khai báo phiên bản Python, phụ thuộc chung và cấu hình công cụ. | Dùng khi quản lý toàn dự án bằng uv hoặc kiểm tra mã bằng Ruff. |
+| [`render.yaml`](../render.yaml) | Blueprint triển khai tự động `ogk-server` lên Render Cloud (HTTPS + WebSocket). | Render đọc trực tiếp tệp này từ thư mục gốc repository. |
 | [`uv.lock`](../uv.lock) | Khóa phiên bản, nguồn và tính toàn vẹn của các gói đã giải quyết. | uv dùng cùng với `pyproject.toml` để dựng lại môi trường. Cập nhật bằng `uv lock` khi thay phụ thuộc. |
+
+### `scripts/` & `scripts/lib/`
+
+| Tệp | Nhiệm vụ | Cách dùng và quan hệ với phần khác |
+| --- | --- | --- |
+| [`scripts/README.md`](../scripts/README.md) | Bảng hướng dẫn chọn nhanh 5 tệp `.bat`. | Điểm bắt đầu khi chạy demo hoặc khởi động nhanh trên Windows. |
+| [`scripts/chay_may_cha_internet.bat`](../scripts/chay_may_cha_internet.bat) | Khởi chạy Server kèm Cloudflare Quick Tunnel. | Gọi [`scripts/lib/chay_may_cha_internet.ps1`](../scripts/lib/chay_may_cha_internet.ps1). |
+| [`scripts/chay_may_con.bat`](../scripts/chay_may_con.bat) | Tự nâng quyền Admin, ghép nối, mở Tray và chạy Agent. | Gọi [`scripts/lib/chay_may_con.ps1`](../scripts/lib/chay_may_con.ps1). |
+| [`scripts/mo_giao_dien_may_con.bat`](../scripts/mo_giao_dien_may_con.bat) | Mở nhanh Trang chủ Máy Con qua IPC. | Ưu tiên `.venv\Scripts\pythonw.exe` và gọi [`scripts/lib/mo_giao_dien_may_con.py`](../scripts/lib/mo_giao_dien_may_con.py). |
+| [`scripts/tat_may_con.bat`](../scripts/tat_may_con.bat) | Tắt sạch Agent/Tray và khôi phục DNS DHCP. | Gọi [`scripts/lib/tat_may_con.ps1`](../scripts/lib/tat_may_con.ps1). |
+| [`scripts/mo_2_may_chrome.bat`](../scripts/mo_2_may_chrome.bat) | Mở song song 2 cửa sổ Chrome để demo trên 1 máy. | Mở `127.0.0.1:8080/login` và `/child-demo?autoconnect=minh`. |
 
 ### `.vscode/`
 
@@ -263,14 +275,25 @@ Các tài liệu trong `PHÂN CÔNG/` và báo cáo thực nghiệm phản ánh 
 | [`BaoCaoKyThuatMang_M3_M5.md`](../docs/BaoCaoKyThuatMang_M3_M5.md) | Báo cáo phân tích giới hạn của cơ chế bảo vệ và kịch bản chịu lỗi. | Dùng khi đối chiếu hành vi thực nghiệm và giới hạn hệ thống. |
 | [`BaoCaoKyThuatMang_M4.md`](../docs/BaoCaoKyThuatMang_M4.md) | Báo cáo đo hiệu năng. | Trình bày cách đo và diễn giải kết quả từ thử nghiệm M4. |
 | [`m4_benchmark_results.json`](../docs/m4_benchmark_results.json) | Số liệu M4 đã ghi nhận. | Đầu ra của phép đo, dùng đối chiếu với báo cáo và những lần đo tiếp theo. |
+| [`TOM_TAT_HE_THONG_VIET_BAO_CAO.md`](../docs/TOM_TAT_HE_THONG_VIET_BAO_CAO.md) | Bản tóm tắt kỹ thuật hệ thống để viết báo cáo đồ án. | Tra cứu nhanh tầng kiến trúc, giao thức mạng, bảo mật và số liệu thực nghiệm. |
 
-### `PHÂN CÔNG/`
+### `docs/guides/`
 
 | Tệp | Nhiệm vụ | Cách dùng và quan hệ với phần khác |
 | --- | --- | --- |
-| [`bao_cao_ra_soat_loi_gd1_gd2.md`](../PHÂN%20CÔNG/bao_cao_ra_soat_loi_gd1_gd2.md) | Biên bản rà soát giai đoạn 1 và 2. | Tra lại các vấn đề từng phát hiện ở hạ tầng và Agent cục bộ. |
-| [`phan_cong_chi_tiet_giai_doan_1.md`](../PHÂN%20CÔNG/phan_cong_chi_tiet_giai_doan_1.md) | Kế hoạch hạ tầng ban đầu. | Ghi phân công HTTPS, DB, xác thực và ghép nối. |
-| [`phan_cong_chi_tiet_giai_doan_2.md`](../PHÂN%20CÔNG/phan_cong_chi_tiet_giai_doan_2.md) | Kế hoạch xây dựng Agent cục bộ. | Ghi phân công DNS, kiểm tra ứng dụng, đếm giờ và thực thi quy tắc. |
-| [`phan_cong_chi_tiet_giai_doan_3.md`](../PHÂN%20CÔNG/phan_cong_chi_tiet_giai_doan_3.md) | Đối chiếu yêu cầu và phân công giai đoạn đồng bộ. | Tra phạm vi công việc tích hợp và kiểm tra các cơ chế hoạt động khi mất kết nối. |
-| [`phan_cong_chi_tiet_giai_doan_4.md`](../PHÂN%20CÔNG/phan_cong_chi_tiet_giai_doan_4.md) | Kế hoạch lệnh thời gian thực và giao diện hai chiều. | Ghi phân công WebSocket, Tray và Dashboard. |
-| [`phan_cong_chi_tiet_giai_doan_5.md`](../PHÂN%20CÔNG/phan_cong_chi_tiet_giai_doan_5.md) | Kế hoạch hoàn thiện và rà soát chênh lệch với yêu cầu đồ án. | Bản lưu chung cho giai đoạn cuối, gồm kiểm thử và hoàn thiện tài liệu. |
+| [`HUONG_DAN_2_MAY_KHAC_MANG.md`](guides/HUONG_DAN_2_MAY_KHAC_MANG.md) | Hướng dẫn chạy 2 máy khác mạng (Cloudflare Tunnel, Tailscale, VPS/Render). | Dùng kèm `scripts/chay_may_cha_internet.bat` và `scripts/chay_may_con.bat`. |
+| [`HUONG_DAN_CAI_DAT_MAY_CHA_VA_MAY_CON.md`](guides/HUONG_DAN_CAI_DAT_MAY_CHA_VA_MAY_CON.md) | Hướng dẫn cài đặt thủ công Máy Cha và Máy Con. | Tài liệu chi tiết cho môi trường Windows sạch. |
+| [`HUONG_DAN_CHAY_2_MAY_LAN.md`](guides/HUONG_DAN_CHAY_2_MAY_LAN.md) | Hướng dẫn chạy demo 1 máy và 2 máy Windows qua LAN/Hotspot. | Dùng kèm `scripts/mo_2_may_chrome.bat` cho chế độ 1 máy. |
+| [`HUONG_DAN_DEPLOY_RENDER.md`](guides/HUONG_DAN_DEPLOY_RENDER.md) | Hướng dẫn triển khai `ogk-server` lên Render.com qua `render.yaml`. | Tham chiếu các script trong `scripts/` để ghép nối Máy Con. |
+| [`KICH_BAN_QUAY_CLIP_2_MAY.md`](guides/KICH_BAN_QUAY_CLIP_2_MAY.md) | Kịch bản quay video demo 2 máy thật (6–8 phút). | Bao phủ đầy đủ tiêu chí `F1`–`F5` và `NT1`–`NT6`. |
+
+### `docs/phan_cong/`
+
+| Tệp | Nhiệm vụ | Cách dùng và quan hệ với phần khác |
+| --- | --- | --- |
+| [`bao_cao_ra_soat_loi_gd1_gd2.md`](phan_cong/bao_cao_ra_soat_loi_gd1_gd2.md) | Biên bản rà soát giai đoạn 1 và 2. | Tra lại các vấn đề từng phát hiện ở hạ tầng và Agent cục bộ. |
+| [`phan_cong_chi_tiet_giai_doan_1.md`](phan_cong/phan_cong_chi_tiet_giai_doan_1.md) | Kế hoạch hạ tầng ban đầu. | Ghi phân công HTTPS, DB, xác thực và ghép nối. |
+| [`phan_cong_chi_tiet_giai_doan_2.md`](phan_cong/phan_cong_chi_tiet_giai_doan_2.md) | Kế hoạch xây dựng Agent cục bộ. | Ghi phân công DNS, kiểm tra ứng dụng, đếm giờ và thực thi quy tắc. |
+| [`phan_cong_chi_tiet_giai_doan_3.md`](phan_cong/phan_cong_chi_tiet_giai_doan_3.md) | Đối chiếu yêu cầu và phân công giai đoạn đồng bộ. | Tra phạm vi công việc tích hợp và kiểm tra các cơ chế hoạt động khi mất kết nối. |
+| [`phan_cong_chi_tiet_giai_doan_4.md`](phan_cong/phan_cong_chi_tiet_giai_doan_4.md) | Kế hoạch lệnh thời gian thực và giao diện hai chiều. | Ghi phân công WebSocket, Tray và Dashboard. |
+| [`phan_cong_chi_tiet_giai_doan_5.md`](phan_cong/phan_cong_chi_tiet_giai_doan_5.md) | Kế hoạch hoàn thiện và rà soát chênh lệch với yêu cầu đồ án. | Bản lưu chung cho giai đoạn cuối, gồm kiểm thử và hoàn thiện tài liệu. |

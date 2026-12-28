@@ -6,7 +6,7 @@ kết nối IPC tới OGK-Agent đang chạy cục bộ.
 import os
 import sys
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 AGENT_DIR = os.path.join(ROOT_DIR, "ogk-agent")
 for p in (AGENT_DIR, ROOT_DIR):
     if p not in sys.path:

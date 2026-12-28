@@ -4,12 +4,12 @@ Từ bản nâng cấp này, **Máy Cha** và **Máy Con** có thể chạy ở 
 
 ---
 
-## CÁCH 1 — Nhanh nhất & Miễn phí 100%: Dùng Cloudflare Tunnel (`chay_may_cha_internet.bat`)
+## CÁCH 1 — Nhanh nhất & Miễn phí 100%: Dùng Cloudflare Tunnel (`scripts/chay_may_cha_internet.bat`)
 
 > Không cần đăng ký tài khoản, không cần thẻ ngân hàng, có sẵn **HTTPS + WebSocket `wss://` chuẩn CA toàn cầu**.
 
 ### Bước 1 — Trên Máy Cha (mạng A bất kỳ)
-1. Nhấp đúp file **`chay_may_cha_internet.bat`** ở thư mục gốc `openguard-kids`.
+1. Nhấp đúp file **`scripts/chay_may_cha_internet.bat`** trong thư mục `openguard-kids`.
    - Lần đầu tiên script sẽ tự tải `cloudflared.exe` chính chủ từ Cloudflare vào thư mục `tools/` (~35 MB).
    - Sau 3–5 giây, màn hình hiện dòng màu xanh lá chứa đường link công khai dạng:
      ```text
@@ -18,7 +18,7 @@ Từ bản nâng cấp này, **Máy Cha** và **Máy Con** có thể chạy ở 
 2. Mở Chrome trên Máy Cha (hoặc ngay trên điện thoại 4G) vào link `https://<link-tren>/login`, đăng nhập `phuhuynh_demo` / `MatKhauAnToan123!`, rồi bấm **Thêm thiết bị** để lấy **mã ghép nối 8 ký tự** (hiệu lực 10 phút).
 
 ### Bước 2 — Trên Máy Con (mạng B bất kỳ — 4G, Wi-Fi trường, Wi-Fi nhà khác)
-1. Nhấp đúp file **`chay_may_con.bat`** → bấm **Yes** cấp quyền Administrator.
+1. Nhấp đúp file **`scripts/chay_may_con.bat`** → bấm **Yes** cấp quyền Administrator.
 2. Khi được hỏi nhập Link HTTPS hoặc IP Máy Cha, dán nguyên đường link **`https://<link-tren>`** (ví dụ `https://something-random-words.trycloudflare.com`).
    - Script tự động nhận diện tên miền Internet công khai, xác thực HTTPS bằng **kho chứng chỉ CA chuẩn của hệ điều hành (`--cert system`)**, không cần copy `server.crt`.
 3. Nhập **mã ghép nối 8 ký tự** lấy từ Máy Cha → chọn chế độ khóa → Máy Con tự bật **Tray UI (khiên Calm Teal)** và **`OGK-Agent --manage-dns`**.
@@ -27,7 +27,7 @@ Từ bản nâng cấp này, **Máy Cha** và **Máy Con** có thể chạy ở 
    - `sync_client.py` tự bật **WebSocket keepalive ping/pong mỗi 20 giây** và tự làm mới Access Token khi rớt mạng/chuyển Wi-Fi↔4G.
    - Khi nhấn `Ctrl + C` tắt Máy Con, `WindowsDNSGuard` tự động khôi phục DNS gốc.
 
-> **Lưu ý về Cloudflare Quick Tunnel:** Mỗi lần tắt và bật lại `chay_may_cha_internet.bat`, link `*.trycloudflare.com` sẽ đổi sang một tên ngẫu nhiên mới → nếu muốn dùng lâu dài 24/7 với **1 link cố định vĩnh viễn**, dùng Cách 2 (Tailscale) hoặc Cách 3 (Cloud VPS / Render).
+> **Lưu ý về Cloudflare Quick Tunnel:** Mỗi lần tắt và bật lại `scripts/chay_may_cha_internet.bat`, link `*.trycloudflare.com` sẽ đổi sang một tên ngẫu nhiên mới → nếu muốn dùng lâu dài 24/7 với **1 link cố định vĩnh viễn**, dùng Cách 2 (Tailscale) hoặc Cách 3 (Cloud VPS / Render).
 
 ---
 

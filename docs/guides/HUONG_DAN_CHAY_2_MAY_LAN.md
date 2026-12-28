@@ -23,7 +23,7 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8080
 ```
 
 ### Bước 2: Mở 2 cửa sổ Chrome
-Nhấp đúp tệp `mo_2_may_chrome.bat` ở thư mục gốc `openguard-kids`, hoặc mở thủ công:
+Nhấp đúp tệp `scripts/mo_2_may_chrome.bat` trong thư mục `openguard-kids`, hoặc mở thủ công:
 - **Cửa sổ 1 (Máy Quản lý — Phụ huynh):** `http://127.0.0.1:8080/login`
   - Bấm **Đăng nhập nhanh Demo** (hoặc nhập `phuhuynh_demo` / `MatKhauAnToan123!`).
 - **Cửa sổ 2 (Máy Con — mở cửa sổ Ẩn danh `Ctrl + Shift + N`):** `http://127.0.0.1:8080/child-demo?autoconnect=minh`

@@ -36,6 +36,20 @@ graphify-out/
 # Repomix
 repomix-output.*
 
+# Archify & công cụ tải tự động (cloudflared.exe)
+.archify/
+tools/
+
 # Ghi chú cá nhân
 /phan_cong_chi_tiet_giai_doan_*.md
 DoAn_UD_QL_SD_PC_TreEm.pdf
+
+# File khóa tạm Office / LibreOffice & rác hệ điều hành
+~$*
+.~lock.*#
+.DS_Store
+Thumbs.db
+
+# Nháp trung gian soạn báo cáo (giữ cục bộ để chỉnh sửa / build lại Word)
+docs/report_drafts/
+docs/DAN_Y_BAO_CAO.md

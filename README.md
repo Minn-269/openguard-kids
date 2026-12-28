@@ -230,3 +230,11 @@ python tests/benchmark_m4_full.py
 - [`docs/THREATMODEL.md`](docs/THREATMODEL.md): Phân tích mô hình mối đe dọa **STRIDE** ($\ge 8$ kịch bản, bao gồm *"chính trẻ là người tấn công"* và *"chống biến tướng thành stalkerware"*) kèm bảng đối chiếu **OWASP ASVS**.
 - [`docs/AI_USAGE.md`](docs/AI_USAGE.md): Khai báo minh bạch công cụ AI sử dụng ở từng phân hệ, phạm vi con người thiết kế và phương pháp kiểm chứng thực nghiệm.
 - [`docs/BaoCaoKyThuatMang_M3_M5.md`](docs/BaoCaoKyThuatMang_M3_M5.md) & [`docs/BaoCaoKyThuatMang_M4.md`](docs/BaoCaoKyThuatMang_M4.md): Các phụ lục kỹ thuật hệ thống và mạng (`M3`, `M4`, `M5`) kèm tệp số liệu đo thực tế `docs/m4_benchmark_results.json`.
+
+### Khởi chạy nhanh (Windows) & Hướng dẫn vận hành
+
+| Nhóm | Đường dẫn | Nội dung |
+| --- | --- | --- |
+| Script `.bat` 1 chạm | [`scripts/`](scripts/README.md) | `chay_may_cha_internet.bat`, `chay_may_con.bat`, `mo_giao_dien_may_con.bat`, `tat_may_con.bat`, `mo_2_may_chrome.bat` (mã nền `.ps1`/`.py` nằm gọn trong `scripts/lib/`). |
+| Hướng dẫn cài đặt & demo | [`docs/guides/`](docs/guides/) | Chạy 2 máy qua LAN/Hotspot, 2 máy khác mạng (Cloudflare Tunnel), triển khai Render (`render.yaml`) và kịch bản quay clip. |
+| Hồ sơ phân công các giai đoạn | [`docs/phan_cong/`](docs/phan_cong/) | Phân công chi tiết GĐ1–GĐ5 và báo cáo rà soát lỗi GĐ1–GĐ2. |

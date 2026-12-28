@@ -28,7 +28,7 @@ Với file cấu hình tự động **`render.yaml`** đã được tích hợp 
 ## Phần 2 — Ghép nối MÁY CON (bất kỳ mạng Wi-Fi / 4G nào)
 
 1. Trên Máy Con, kéo bản code mới nhất (`git pull origin main`).
-2. Nhấp đúp **`chay_may_con.bat`** → bấm **Yes** cấp quyền Administrator.
+2. Nhấp đúp **`scripts/chay_may_con.bat`** → bấm **Yes** cấp quyền Administrator.
 3. Nếu máy từng ghép nối trước đó, gõ **`y`** rồi Enter để ghép nối với Server Render mới.
 4. Tại dòng **`Nhap Link HTTPS hoac IP May Cha`**, dán nguyên link Render của bạn (không thêm dấu `/` cuối):
    ```text
@@ -36,7 +36,7 @@ Với file cấu hình tự động **`render.yaml`** đã được tích hợp 
    ```
    *(Script tự nhận diện HTTPS công khai chuẩn CA và dùng `--cert system`, **không cần copy file `server.crt`**!)*
 5. Trên điện thoại / máy tính Máy Cha (đang mở trang Render `/login` → **Tổng quan**), bấm tạo **Mã ghép nối 8 ký tự** rồi nhập vào Máy Con → hoàn tất!
-6. Nhấp đúp **`mo_giao_dien_may_con.bat`** (hoặc bấm biểu tượng khiên Calm Teal dưới khay hệ thống) để mở Trang chủ Máy Con và test gửi yêu cầu / chặn web / khóa máy từ xa!
+6. Nhấp đúp **`scripts/mo_giao_dien_may_con.bat`** (hoặc bấm biểu tượng khiên Calm Teal dưới khay hệ thống) để mở Trang chủ Máy Con và test gửi yêu cầu / chặn web / khóa máy từ xa!
 
 ---
 
@@ -46,7 +46,7 @@ Với file cấu hình tự động **`render.yaml`** đã được tích hợp 
    - Gói Free của Render tự tạm ngủ sau **15 phút không có truy cập**. Trước khi lên thuyết trình khoảng 1–2 phút, bạn chỉ cần mở link `https://<ten-dich-vu>.onrender.com/health` trên điện thoại để đánh thức Server dậy sẵn (hoặc dùng dịch vụ ping miễn phí như UptimeRobot / cron-job.org gọi `/health` mỗi 10 phút trong ngày bảo vệ).
 2. **Dữ liệu khi Server khởi động lại (Ephemeral Disk):**
    - Gói Free không lưu đĩa cứng vĩnh viễn cho file SQLite: mỗi khi Render tự restart container, `OGK_AUTO_SEED=true` sẽ tự khởi tạo lại tài khoản `phuhuynh_demo` và dữ liệu mẫu ngay lập tức.
-   - Do đó nếu thiết bị Máy Con ghép nối trước hôm bảo vệ mà qua đêm Render ngủ và reset ổ đĩa, bạn chỉ cần mở `chay_may_con.bat` → gõ **`y`** → nhập mã ghép nối 8 ký tự mới (mất ~15 giây) trước giờ demo là xong.
+   - Do đó nếu thiết bị Máy Con ghép nối trước hôm bảo vệ mà qua đêm Render ngủ và reset ổ đĩa, bạn chỉ cần mở `scripts/chay_may_con.bat` → gõ **`y`** → nhập mã ghép nối 8 ký tự mới (mất ~15 giây) trước giờ demo là xong.
    - *(Nếu muốn dữ liệu & ghép nối lưu vĩnh viễn 100% không bao giờ mất, bạn có thể gắn thêm biến môi trường `DATABASE_URL` từ 1 PostgreSQL miễn phí như Neon / Supabase — `ogk-server/core/database.py` đã hỗ trợ sẵn!)*
 3. **Phương án dự phòng không Internet:**
    - Khi phòng thi mất mạng, vẫn dùng được chế độ LAN/Hotspot cổng `8443` như bình thường.

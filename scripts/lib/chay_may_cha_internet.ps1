@@ -8,7 +8,7 @@
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$RootDir = Split-Path -Parent $PSCommandPath
+$RootDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath))
 $ServerDir = Join-Path $RootDir "ogk-server"
 $ToolsDir = Join-Path $RootDir "tools"
 $Port = 8080

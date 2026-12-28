@@ -262,7 +262,7 @@ def show_child_home_window(
             )
             big_num_lbl.set_text("Chưa kết nối", color=theme.WARN)
             progress.set_ratio(0.0, fill_color=theme.WARN)
-            used_caption.set_text("Hãy mở chay_may_con.bat để khởi động OGK-Agent.")
+            used_caption.set_text("Hãy mở scripts\\chay_may_con.bat để khởi động OGK-Agent.")
 
     def _refresh_loop(schedule_next: bool = True) -> None:
         if not win.winfo_exists():
