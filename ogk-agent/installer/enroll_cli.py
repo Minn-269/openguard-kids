@@ -24,7 +24,11 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
 
 import httpx
 from service.config import AGENT_CONFIG_FILE, SERVER_CERT_PATH
-from service.sync_client import compute_device_fingerprint, encrypt_sensitive_value
+from service.sync_client import (
+    compute_device_fingerprint,
+    encrypt_sensitive_value,
+    should_trust_env_proxy,
+)
 
 
 def _resolve_enroll_cert_path(ca_cert_path: str | None) -> str | None:
@@ -76,7 +80,11 @@ def enroll_device(
         )
 
     try:
-        with httpx.Client(verify=verify_ssl, timeout=10.0) as client:
+        with httpx.Client(
+            verify=verify_ssl,
+            timeout=10.0,
+            trust_env=should_trust_env_proxy(clean_url),
+        ) as client:
             resp = client.post(
                 f"{clean_url}/enroll/verify",
                 json={

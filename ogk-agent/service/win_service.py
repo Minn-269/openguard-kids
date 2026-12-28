@@ -276,7 +276,7 @@ class OGKServiceRunner:
         )
         self.dns_guard = WindowsDNSGuard(
             data_dir=data_dir,
-            manage_system_dns=self.manage_system_dns and not self.dry_run,
+            manage_system_dns=self.manage_system_dns,
         )
 
         # 5. Bộ não PolicyEnforcer (sẽ gắn `ipc_server` và `sync_client` ngay sau khi khởi tạo)
@@ -292,9 +292,11 @@ class OGKServiceRunner:
 
         # 6. Client đồng bộ Heartbeat 60s + WebSocket (chỉ bật nếu thiết bị đã ghép nối qua enroll_cli.py)
         if self.agent_config is not None:
+            server_url = str(self.agent_config["server_url"])
+            self.dns_proxy.set_server_url(server_url)
             ca_cert_path = self.agent_config.get("ca_cert_path") or SERVER_CERT_PATH
             self.sync_client = AgentSyncClient(
-                server_url=str(self.agent_config["server_url"]),
+                server_url=server_url,
                 device_id=int(self.agent_config["device_id"]),
                 agent_token=str(self.agent_config["agent_token"]),
                 ca_cert_path=ca_cert_path,
@@ -341,13 +343,15 @@ class OGKServiceRunner:
 
         if self.dns_proxy is not None:
             self.dns_proxy.started_event.wait(timeout=2.0)
-            if self.dns_guard is not None and not self.dry_run:
+            if self.dns_guard is not None:
                 if self.dns_proxy.listen_port == 53 and not self.dns_proxy.using_fallback_port:
                     if self.manage_system_dns:
                         self.dns_guard.apply_loopback_dns(
                             ipv6_enabled=self.dns_proxy.ipv6_enabled
                         )
-                elif self.dns_proxy.using_fallback_port:
+                elif self.dns_proxy.using_fallback_port and (
+                    self.manage_system_dns or not self.dry_run
+                ):
                     # Nếu không mở được cổng 53 mà máy còn kẹt DNS 127.0.0.1 từ trước -> gỡ ngay để giữ Internet
                     self.dns_guard.recover_if_port53_unavailable()
 

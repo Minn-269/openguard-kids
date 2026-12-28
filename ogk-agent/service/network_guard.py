@@ -12,6 +12,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -28,6 +29,25 @@ _FLUSH_COOLDOWN_SECONDS = 1.0
 _flush_lock = threading.Lock()
 _last_flush_mono: float = 0.0
 
+_VIRTUAL_ADAPTER_RE = re.compile(
+    r"(vethernet|hyper-v|\bwsl\b|docker|vmnet|vmware\s+virtual\s+ethernet|"
+    r"virtualbox\s+host-only|loopback|tailscale|wireguard|wintun|tap-windows|"
+    r"openvpn|zerotier|cloudflarewarp|\bwarp\b|radmin|hamachi|npcap|bluetooth|"
+    r"teredo|isatap)",
+    re.IGNORECASE,
+)
+
+
+def is_virtual_or_vpn_adapter(name: str, description: str = "") -> bool:
+    """
+    Nhận diện card mạng ảo/VPN nội bộ (WSL, Hyper-V, Docker, VMnet, VirtualBox Host-Only,
+    Tailscale, WireGuard, OpenVPN, WARP, Bluetooth...) để KHÔNG bao giờ ghi đè hoặc reset nhầm DNS của chúng.
+    """
+    combined = f"{name or ''} {description or ''}".strip()
+    if not combined:
+        return False
+    return bool(_VIRTUAL_ADAPTER_RE.search(combined))
+
 
 def _creation_flags() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -37,19 +57,22 @@ def collect_local_ip_sets() -> tuple[set[str], set[str]]:
     """
     Trả về `(all_local_ips, active_up_ipv4s)` trên máy hiện tại qua `psutil`
     (không mở socket mạng, an toàn tuyệt đối với cả môi trường kiểm thử).
+    Ưu tiên IPv4 của card mạng vật lý (Wi-Fi/Ethernet) thay vì card ảo WSL/VMnet/VPN.
     """
     all_local_ips: set[str] = {"127.0.0.1", "::1", "0.0.0.0", "::"}
-    active_up_ipv4s: set[str] = set()
+    physical_up_ipv4s: set[str] = set()
+    virtual_up_ipv4s: set[str] = set()
 
     try:
         stats = psutil.net_if_stats()
         addrs_map = psutil.net_if_addrs()
     except Exception:
-        return all_local_ips, active_up_ipv4s
+        return all_local_ips, physical_up_ipv4s
 
     for nic_name, addr_list in addrs_map.items():
         nic_stat = stats.get(nic_name)
         is_up = bool(nic_stat and nic_stat.isup)
+        is_virtual = is_virtual_or_vpn_adapter(nic_name)
         for snic in addr_list:
             raw_addr = (snic.address or "").split("%", 1)[0].strip()
             if not raw_addr:
@@ -67,9 +90,12 @@ def collect_local_ip_sets() -> tuple[set[str], set[str]]:
                 and not ip_obj.is_unspecified
                 and not ip_obj.is_link_local
             ):
-                active_up_ipv4s.add(ip_str)
+                if is_virtual:
+                    virtual_up_ipv4s.add(ip_str)
+                else:
+                    physical_up_ipv4s.add(ip_str)
 
-    return all_local_ips, active_up_ipv4s
+    return all_local_ips, (physical_up_ipv4s if physical_up_ipv4s else virtual_up_ipv4s)
 
 
 def _is_usable_upstream_ipv4(raw_ip: str, local_ips: set[str]) -> str | None:
@@ -258,11 +284,17 @@ def _run_powershell_json(script: str, timeout: float = 10.0) -> Any:
 def _query_windows_adapters_dns_state() -> list[dict[str, Any]]:
     """
     Đọc trạng thái cấu hình DNS tĩnh vs. DHCP hiện tại của các card mạng vật lý/Wi-Fi đang Up
-    trên Windows (kết hợp Registry `NameServer` để phân biệt chính xác DHCP với Static DNS).
+    trên Windows (loại trừ card ảo WSL/Docker/Hyper-V/VMnet/VirtualBox Host-Only và VPN tunnel).
     """
     ps_script = r"""
 $ErrorActionPreference = 'Stop'
-$adapters = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }
+$virtualPattern = '(?i)(vEthernet|Hyper-V|\bWSL\b|Docker|VMnet|VMware Virtual Ethernet|VirtualBox Host-Only|Loopback|Tailscale|WireGuard|Wintun|TAP-Windows|OpenVPN|ZeroTier|CloudflareWARP|\bWARP\b|Radmin|Hamachi|Npcap|Bluetooth|Teredo|ISATAP)'
+$adapters = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object {
+    $_.Status -eq 'Up' -and
+    $_.HardwareInterface -eq $true -and
+    ([string]$_.Name) -notmatch $virtualPattern -and
+    ([string]$_.InterfaceDescription) -notmatch $virtualPattern
+}
 $result = @()
 foreach ($a in $adapters) {
     $guid = $a.InterfaceGuid
@@ -282,6 +314,7 @@ foreach ($a in $adapters) {
     $result += [PSCustomObject]@{
         ifIndex = $idx
         name = [string]$a.Name
+        description = [string]$a.InterfaceDescription
         guid = [string]$guid
         static_ipv4 = $ns4.Trim()
         static_ipv6 = $ns6.Trim()
@@ -325,7 +358,13 @@ class WindowsDNSGuard:
         with self._lock:
             try:
                 os.makedirs(self.data_dir, exist_ok=True)
-                adapters = _query_windows_adapters_dns_state()
+                adapters = [
+                    item
+                    for item in _query_windows_adapters_dns_state()
+                    if not is_virtual_or_vpn_adapter(
+                        str(item.get("name", "")), str(item.get("description", ""))
+                    )
+                ]
                 if not adapters:
                     return False
 
@@ -520,7 +559,13 @@ def restore_system_dns_on_uninstall(
 
     # Bước 2: Quét các card mạng đang Up xem có card nào vẫn còn kẹt DNS tĩnh ở 127.0.0.1 / ::1 không
     try:
-        adapters = _query_windows_adapters_dns_state()
+        adapters = [
+            item
+            for item in _query_windows_adapters_dns_state()
+            if not is_virtual_or_vpn_adapter(
+                str(item.get("name", "")), str(item.get("description", ""))
+            )
+        ]
         fix_lines: list[str] = []
         for item in adapters:
             idx = int(item["ifIndex"])

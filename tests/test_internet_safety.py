@@ -32,10 +32,12 @@ from service.ipc_server import LocalIPCServer
 from service.network_guard import (
     WindowsDNSGuard,
     _is_usable_upstream_ipv4,
+    is_virtual_or_vpn_adapter,
     restore_system_dns_on_uninstall,
 )
 from service.policy_enforcer import PolicyEnforcer
-from service.sync_client import compute_device_fingerprint
+from service.sync_client import compute_device_fingerprint, should_trust_env_proxy
+from service.win_service import OGKServiceRunner
 from tray_ui.ipc_client import TrayIPCClient
 
 
@@ -515,6 +517,170 @@ class InternetSafetyRegressionTests(unittest.TestCase):
         wifi_proc.terminate.assert_not_called()
         game_proc.terminate.assert_called_once()
         self.assertEqual(blocked, ["valorant-launcher.exe"])
+
+    def test_11_virtual_and_vpn_adapters_excluded_from_dns_guard(self):
+        """Không bao giờ áp 127.0.0.1 hay reset DNS lên card mạng ảo WSL/Docker/VMware/VPN."""
+        for name, desc in (
+            ("vEthernet (WSL (Hyper-V firewall))", "Hyper-V Virtual Ethernet Adapter"),
+            ("VMware Network Adapter VMnet8", "VMware Virtual Ethernet Adapter for VMnet8"),
+            ("VirtualBox Host-Only Network", "VirtualBox Host-Only Ethernet Adapter"),
+            ("Tailscale", "Tailscale Tunnel"),
+            ("WireGuard", "WireGuard Tunnel"),
+            ("CloudflareWARP", "Cloudflare WARP Wintun"),
+            ("Bluetooth Network Connection", "Bluetooth Device (Personal Area Network)"),
+        ):
+            self.assertTrue(is_virtual_or_vpn_adapter(name, desc), f"{name} | {desc}")
+
+        for name, desc in (
+            ("Wi-Fi", "Intel(R) Wi-Fi 6E AX211 160MHz"),
+            ("Ethernet", "Realtek PCIe GbE Family Controller"),
+            ("Ethernet0", "vmxnet3 Ethernet Adapter"),
+        ):
+            self.assertFalse(is_virtual_or_vpn_adapter(name, desc), f"{name} | {desc}")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ps_commands: list[str] = []
+
+            def fake_subproc(cmd, **_kwargs):
+                if isinstance(cmd, list) and "powershell.exe" in cmd[0].lower():
+                    ps_commands.append(cmd[-1])
+                res = Mock()
+                res.returncode = 0
+                res.stdout = ""
+                res.stderr = ""
+                return res
+
+            mixed_adapters = [
+                {
+                    "ifIndex": 12,
+                    "name": "Wi-Fi",
+                    "description": "Intel(R) Wi-Fi 6 AX201",
+                    "guid": "{WIFI-GUID}",
+                    "static_ipv4": "",
+                    "static_ipv6": "",
+                },
+                {
+                    "ifIndex": 22,
+                    "name": "vEthernet (WSL)",
+                    "description": "Hyper-V Virtual Ethernet Adapter",
+                    "guid": "{WSL-GUID}",
+                    "static_ipv4": "",
+                    "static_ipv6": "",
+                },
+                {
+                    "ifIndex": 33,
+                    "name": "Tailscale",
+                    "description": "Tailscale Tunnel",
+                    "guid": "{TS-GUID}",
+                    "static_ipv4": "100.100.100.100",
+                    "static_ipv6": "",
+                },
+            ]
+
+            with (
+                patch("service.network_guard.os.name", "nt"),
+                patch("service.network_guard.subprocess.run", side_effect=fake_subproc),
+                patch("service.network_guard.flush_windows_dns_cache", return_value=True),
+                patch(
+                    "service.network_guard._query_windows_adapters_dns_state",
+                    return_value=mixed_adapters,
+                ),
+            ):
+                guard = WindowsDNSGuard(data_dir=tmp_dir, manage_system_dns=True)
+                self.assertTrue(guard.apply_loopback_dns(ipv6_enabled=False))
+                self.assertEqual(len(ps_commands), 1)
+                self.assertIn("-InterfaceIndex 12", ps_commands[0])
+                self.assertNotIn("-InterfaceIndex 22", ps_commands[0])
+                self.assertNotIn("-InterfaceIndex 33", ps_commands[0])
+
+    def test_12_strict_mode_exempts_ogk_server_host_and_lan_ptr_queries(self):
+        """Chế độ strict=True miễn chặn hostname chính OGK-Server và tên miền/PTR mạng LAN nội bộ."""
+        proxy = LocalDNSProxy(block_doh_enabled=True)
+        proxy.set_server_url("https://ogk-home.giadinh.vn:8443")
+        proxy.configure_web_filter({"strict": True, "family_dns": True, "allowlist": []})
+
+        self.assertFalse(proxy._is_domain_blocked("ogk-home.giadinh.vn"))
+        self.assertEqual(proxy._decision("ogk-home.giadinh.vn")[0], "allow")
+        self.assertTrue(proxy._is_domain_blocked("other.giadinh.vn"))
+
+        for lan_name in (
+            "localhost",
+            "desktop-cha",
+            "printer.local",
+            "nas.lan",
+            "1.1.168.192.in-addr.arpa",
+            "1.0.0.127.in-addr.arpa",
+        ):
+            self.assertFalse(proxy._is_domain_blocked(lan_name), lan_name)
+            self.assertEqual(proxy._decision(lan_name)[0], "allow", lan_name)
+
+        # Nếu phụ huynh cố tình đưa vào danh sách chặn thủ công thì vẫn chặn được
+        proxy.update_blocklist(["nas.lan"])
+        self.assertTrue(proxy._is_domain_blocked("nas.lan"))
+
+        # Khi dùng IP thuần cho Server thì không lưu thành hostname
+        proxy.set_server_url("https://192.168.1.10:8443")
+        self.assertIsNone(proxy._server_hostname)
+
+    @patch("service.dns_proxy.discover_active_router_dns_servers", return_value=[("192.168.1.1", 53)])
+    @patch("service.dns_proxy.socket.socket")
+    def test_13_doh_circuit_breaker_skips_udp_after_udp53_block(self, mock_sock, _mock_router):
+        """Sau khi phát hiện UDP/53 bị chặn và DoH thành công, truy vấn kế tiếp đi thẳng DoH không chờ timeout UDP."""
+        upstream = mock_sock.return_value.__enter__.return_value
+        upstream.recv.side_effect = TimeoutError()
+
+        proxy = LocalDNSProxy(upstream_dns="8.8.8.8")
+        proxy._running = True
+        proxy.configure_web_filter({"family_dns": True})
+
+        def fake_doh(urls, data, request):
+            rep = request.reply()
+            rep.add_answer(RR(request.q.qname, QTYPE.A, rdata=A("93.184.216.34"), ttl=60))
+            return rep.pack(), rep
+
+        with patch.object(proxy, "_query_upstream_doh_rfc8484", side_effect=fake_doh) as mock_doh:
+            # Truy vấn 1: UDP timeout -> rơi sang DoH và bật circuit breaker
+            ans1 = self._query_udp_direct(proxy, "example.com", "A")
+            self.assertEqual(str(ans1.rr[0].rdata), "93.184.216.34")
+            self.assertGreater(mock_sock.call_count, 0)
+            self.assertEqual(mock_doh.call_count, 1)
+
+            # Truy vấn 2 ngay sau đó: đi thẳng DoH, KHÔNG mở socket UDP gây treo 3-6 giây
+            mock_sock.reset_mock()
+            ans2 = self._query_udp_direct(proxy, "wikipedia.org", "A")
+            self.assertEqual(str(ans2.rr[0].rdata), "93.184.216.34")
+            self.assertEqual(mock_sock.call_count, 0)
+            self.assertEqual(mock_doh.call_count, 2)
+
+    def test_14_system_proxy_bypass_for_local_lan_and_dry_run_manage_dns(self):
+        """Bỏ qua System HTTP Proxy cho OGK-Server cục bộ/LAN và tôn trọng cờ --dry-run --manage-dns."""
+        for local_url in (
+            "https://127.0.0.1:8443",
+            "https://localhost:8443",
+            "https://192.168.1.10:8443",
+            "https://10.0.0.5:8443",
+            "https://172.20.10.2:8443",
+            "https://may-cha.local:8443",
+        ):
+            self.assertFalse(should_trust_env_proxy(local_url), local_url)
+
+        for public_url in (
+            "https://ogk.example.com:8443",
+            "https://93.184.216.34:8443",
+        ):
+            self.assertTrue(should_trust_env_proxy(public_url), public_url)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            runner = OGKServiceRunner(
+                config_path=str(Path(tmp_dir) / "missing_config.json"),
+                db_path=str(Path(tmp_dir) / "agent_cache.db"),
+                token_file_path=str(Path(tmp_dir) / "ipc_token.txt"),
+                dry_run=True,
+                manage_system_dns=True,
+            )
+            runner.initialize_components()
+            self.assertIsNotNone(runner.dns_guard)
+            self.assertTrue(runner.dns_guard.manage_system_dns)
 
 
 if __name__ == "__main__":

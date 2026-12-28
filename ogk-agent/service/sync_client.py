@@ -11,6 +11,7 @@ import base64
 import ctypes
 import hashlib
 import inspect
+import ipaddress
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 import websockets
@@ -245,6 +247,35 @@ def decrypt_sensitive_value(value: str, key_dir: str | None = None) -> str:
     return plain.decode("utf-8")
 
 
+def should_trust_env_proxy(url: str) -> bool:
+    """
+    Tránh đẩy nhầm lưu lượng tới `OGK-Server` cục bộ/LAN (`127.0.0.1`, `192.168.x.y`, `10.x`,
+    `172.16-31.x`, `.local`, `.lan`) đi vòng qua Windows System HTTP Proxy (Clash/V2Ray/Proxy trường).
+    Giữ `trust_env=True` cho địa chỉ công cộng (trừ khi đặt `OGK_TRUST_ENV_PROXY=0`).
+    """
+    env_flag = os.getenv("OGK_TRUST_ENV_PROXY", "").strip().lower()
+    if env_flag in ("0", "false", "no", "off"):
+        return False
+    if env_flag in ("1", "true", "yes", "on"):
+        return True
+
+    try:
+        host = (urlparse(str(url or "").strip()).hostname or "").strip().lower().rstrip(".")
+    except ValueError:
+        return True
+    if not host or host == "localhost" or "." not in host:
+        return False
+    if host.endswith((".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
 def _parse_utc_naive(iso_str: str | None) -> datetime | None:
     """Chuyển chuỗi ISO 8601 sang `datetime` UTC không gắn tzinfo để so sánh nhất quán."""
     if not iso_str or not isinstance(iso_str, str):
@@ -406,7 +437,11 @@ class AgentSyncClient:
             "device_fingerprint": self.device_fingerprint,
         }
         try:
-            with httpx.Client(verify=verify_ssl, timeout=10.0) as client:
+            with httpx.Client(
+                verify=verify_ssl,
+                timeout=10.0,
+                trust_env=should_trust_env_proxy(self.server_url),
+            ) as client:
                 resp = client.post(url, json=body)
         except httpx.RequestError as exc:
             logger.warning(f"[SyncClient] Lỗi mạng khi làm mới Access Token: {exc}")
@@ -610,7 +645,11 @@ class AgentSyncClient:
 
         url = f"{self.server_url}/events/heartbeat"
         try:
-            with httpx.Client(verify=verify_ssl, timeout=10.0) as client:
+            with httpx.Client(
+                verify=verify_ssl,
+                timeout=10.0,
+                trust_env=should_trust_env_proxy(self.server_url),
+            ) as client:
                 headers = {
                     "X-Device-Id": str(self.device_id),
                     "X-Agent-Token": str(self.agent_token),
@@ -694,7 +733,11 @@ class AgentSyncClient:
 
         url = f"{self.server_url}/commands/{self.device_id}/request-access"
         try:
-            with httpx.Client(verify=verify_ssl, timeout=10.0) as client:
+            with httpx.Client(
+                verify=verify_ssl,
+                timeout=10.0,
+                trust_env=should_trust_env_proxy(self.server_url),
+            ) as client:
                 headers = {
                     "X-Device-Id": str(self.device_id),
                     "X-Agent-Token": str(self.agent_token),

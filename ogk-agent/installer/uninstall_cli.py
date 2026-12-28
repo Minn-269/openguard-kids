@@ -39,6 +39,7 @@ except Exception:
 
 from service.config import AGENT_CONFIG_FILE, SERVER_CERT_PATH
 from service.network_guard import restore_system_dns_on_uninstall
+from service.sync_client import should_trust_env_proxy
 
 DEFAULT_SERVICE_NAME = "OGKAgentService"
 PROGRAM_DATA_CONFIG_FILE = r"C:\ProgramData\OpenGuardKids\agent_config.json"
@@ -95,7 +96,11 @@ def verify_parent_uninstall(
     }
 
     try:
-        with httpx.Client(verify=verify_ssl, timeout=timeout) as client:
+        with httpx.Client(
+            verify=verify_ssl,
+            timeout=timeout,
+            trust_env=should_trust_env_proxy(clean_url),
+        ) as client:
             resp = client.post(f"{clean_url}/auth/verify-uninstall", json=payload)
     except httpx.RequestError as exc:
         return False, f"Không thể kết nối tới OGK-Server để xác thực gỡ cài đặt: {exc}", {}

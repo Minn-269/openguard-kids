@@ -25,6 +25,7 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
         sys.path.insert(0, _path)
 
 from service.config import LOCAL_TOKEN_FILE
+from service.sync_client import should_trust_env_proxy
 
 try:
     from shared import constants as _shared_constants
@@ -355,7 +356,11 @@ class LocalIPCServer:
                 "X-Device-Id": str(self.sync_client.device_id),
                 "X-Agent-Token": str(self.sync_client.agent_token),
             }
-            with httpx.Client(verify=verify_ssl, timeout=5.0) as client:
+            with httpx.Client(
+                verify=verify_ssl,
+                timeout=5.0,
+                trust_env=should_trust_env_proxy(str(self.sync_client.server_url)),
+            ) as client:
                 resp = client.post(url, json=request_body, headers=headers)
 
             if 200 <= resp.status_code < 300:
@@ -435,7 +440,11 @@ class LocalIPCServer:
         try:
             import httpx
 
-            with httpx.Client(verify=verify_ssl, timeout=4.0) as client:
+            with httpx.Client(
+                verify=verify_ssl,
+                timeout=4.0,
+                trust_env=should_trust_env_proxy(server_url),
+            ) as client:
                 # 1. Lấy báo cáo tổng hợp giống hệt trên Dashboard phụ huynh
                 try:
                     r_rep = client.get(

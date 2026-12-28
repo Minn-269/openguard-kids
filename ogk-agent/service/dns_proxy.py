@@ -9,6 +9,7 @@ MỤC TIÊU: Máy chủ DNS Proxy cục bộ đa giao thức (UDP + TCP trên 12
 
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+import ipaddress
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ import struct
 import sys
 import threading
 import time
+from urllib.parse import urlparse
 
 from dnslib import QTYPE, RCODE, RR, A, DNSError, DNSRecord
 import httpx
@@ -146,6 +148,7 @@ _BLOCKED_TTL_SECONDS = 10
 _MAX_DNS_WORKERS = 64
 _SYSTEM_DNS_REFRESH_SECONDS = 30.0
 _UPSTREAM_PENALTY_SECONDS = 45.0
+_UDP_BLOCKED_COOLDOWN_SECONDS = 60.0
 
 
 def _load_default_doh_endpoints() -> list[str]:
@@ -233,6 +236,30 @@ class LocalDNSProxy:
         self._system_dns_servers: list[tuple[str, int]] = []
         self._system_dns_updated_mono: float = 0.0
         self._upstream_failures: dict[tuple[str, int], float] = {}
+        self._server_hostname: str | None = None
+        self._doh_client: httpx.Client | None = None
+        self._udp_blocked_until: dict[str, float] = {}
+
+    def set_server_url(self, server_url: str | None) -> None:
+        """
+        Ghi nhận tên miền của chính `OGK-Server` (nếu cấu hình bằng hostname thay vì IP)
+        để luôn miễn chặn dưới chế độ `strict=True`, tránh Agent tự cắt đứt liên lạc với Server.
+        """
+        if not server_url:
+            self._server_hostname = None
+            return
+        try:
+            host = (urlparse(str(server_url).strip()).hostname or "").strip().lower().rstrip(".")
+        except ValueError:
+            host = ""
+        if not host or host == "localhost":
+            self._server_hostname = None
+            return
+        try:
+            ipaddress.ip_address(host)
+            self._server_hostname = None
+        except ValueError:
+            self._server_hostname = host
 
     def update_blocklist(self, domains: list[str]):
         """Cập nhật danh sách tên miền bị chặn từ Policy mới nhất."""
@@ -297,11 +324,13 @@ class LocalDNSProxy:
     def _is_infrastructure_essential(self, domain: str) -> bool:
         """
         Miễn chặn các tên miền hạ tầng mạng thiết yếu của hệ điều hành (NCSI, Captive Portal,
-        NTP time sync, TLS OCSP/CRL) và nguồn tải feed `cdn.jsdelivr.net` khi `auto_update` đang bật.
+        NTP time sync, TLS OCSP/CRL), tên miền chính `OGK-Server` và nguồn tải feed `cdn.jsdelivr.net`.
         """
         clean = domain.strip().lower().rstrip(".")
         if not clean:
             return False
+        if self._server_hostname and clean == self._server_hostname:
+            return True
         for infra in INFRASTRUCTURE_ALLOWLIST_DOMAINS:
             if clean == infra or clean.endswith("." + infra):
                 return True
@@ -314,24 +343,55 @@ class LocalDNSProxy:
         return False
 
     @staticmethod
-    def _is_lan_or_portal_domain(domain: str) -> bool:
+    def _is_private_reverse_dns(clean: str) -> bool:
+        """Nhận diện truy vấn phân giải ngược (PTR) cho dải IP nội bộ RFC1918 / loopback / ULA."""
+        if clean.endswith(".in-addr.arpa"):
+            if clean.endswith(
+                (".168.192.in-addr.arpa", ".10.in-addr.arpa", ".127.in-addr.arpa", ".254.169.in-addr.arpa")
+            ):
+                return True
+            for second_octet in range(16, 32):
+                if clean.endswith(f".{second_octet}.172.in-addr.arpa"):
+                    return True
+        if clean.endswith(".ip6.arpa"):
+            if clean == (
+                "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.ip6.arpa"
+            ) or clean.endswith(
+                (
+                    ".8.e.f.ip6.arpa",
+                    ".9.e.f.ip6.arpa",
+                    ".a.e.f.ip6.arpa",
+                    ".b.e.f.ip6.arpa",
+                    ".c.f.ip6.arpa",
+                    ".d.f.ip6.arpa",
+                )
+            ):
+                return True
+        return False
+
+    @classmethod
+    def _is_local_lan_or_ptr(cls, domain: str) -> bool:
+        """Nhận diện tên miền nội bộ LAN (`localhost`, tên đơn nhãn, `.local`/`.lan`, PTR private)."""
+        clean = domain.strip().lower().rstrip(".")
+        if not clean:
+            return False
+        if clean == "localhost" or "." not in clean or clean.endswith(_LAN_LOCAL_SUFFIXES):
+            return True
+        return cls._is_private_reverse_dns(clean)
+
+    @classmethod
+    def _is_lan_or_portal_domain(cls, domain: str) -> bool:
         """Nhận diện tên miền nội bộ LAN, địa chỉ PTR private hoặc probe đăng nhập Captive Portal."""
         clean = domain.strip().lower().rstrip(".")
         if not clean:
             return False
-        if "." not in clean or clean.endswith(_LAN_LOCAL_SUFFIXES):
+        if cls._is_local_lan_or_ptr(clean):
             return True
         if clean in _COMMON_ROUTER_DOMAINS:
             return True
         for probe in _CAPTIVE_PORTAL_PROBES:
             if clean == probe or clean.endswith("." + probe):
                 return True
-        if clean.endswith(".in-addr.arpa"):
-            if clean.endswith((".168.192.in-addr.arpa", ".10.in-addr.arpa")):
-                return True
-            for second_octet in range(16, 32):
-                if clean.endswith(f".{second_octet}.172.in-addr.arpa"):
-                    return True
         return False
 
     def _find_matched_blocked_domain(self, domain: str) -> str | None:
@@ -358,6 +418,8 @@ class LocalDNSProxy:
         matched = self._find_matched_blocked_domain(domain)
         if matched:
             return "block", "Trang web bị giới hạn theo chính sách của phụ huynh", matched
+        if self._is_local_lan_or_ptr(domain):
+            return "allow", "", domain
         if options.get("strict"):
             return "block", "Chế độ nghiêm ngặt · Tên miền chưa được phụ huynh duyệt", domain
 
@@ -494,9 +556,23 @@ class LocalDNSProxy:
         except OSError:
             return None
 
-    @staticmethod
+    def _get_doh_client(self) -> httpx.Client:
+        """Dùng chung một pool kết nối HTTPS keep-alive cho DoH RFC 8484 để giảm độ trễ bắt tay TLS."""
+        client = self._doh_client
+        if client is not None and not client.is_closed:
+            return client
+        with self._lock:
+            if self._doh_client is None or self._doh_client.is_closed:
+                self._doh_client = httpx.Client(
+                    timeout=3.0,
+                    follow_redirects=False,
+                    trust_env=False,
+                    limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+                )
+            return self._doh_client
+
     def _query_upstream_doh_rfc8484(
-        urls: tuple[str, ...], data: bytes, request: DNSRecord
+        self, urls: tuple[str, ...], data: bytes, request: DNSRecord
     ) -> tuple[bytes, DNSRecord] | None:
         """
         Dự phòng DNS-over-HTTPS chuẩn RFC 8484 bằng IP trực tiếp (`https://1.1.1.3/dns-query` hoặc
@@ -506,10 +582,10 @@ class LocalDNSProxy:
             "Content-Type": "application/dns-message",
             "Accept": "application/dns-message",
         }
+        client = self._get_doh_client()
         for url in urls:
             try:
-                with httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False) as client:
-                    resp = client.post(url, content=data, headers=headers)
+                resp = client.post(url, content=data, headers=headers)
                 if resp.status_code != 200 or not resp.content:
                     continue
                 answer = DNSRecord.parse(resp.content)
@@ -524,6 +600,27 @@ class LocalDNSProxy:
             except (httpx.HTTPError, OSError, DNSError):
                 continue
         return None
+
+    def _finalize_upstream_answer(
+        self,
+        response: bytes,
+        answer: DNSRecord,
+        clean_domain: str,
+        family: bool,
+        action: str,
+        reason: str,
+        key: str,
+    ) -> bytes:
+        if family and any(
+            rr.rtype in (QTYPE.A, QTYPE.AAAA) and str(rr.rdata) in ("0.0.0.0", "::")
+            for rr in answer.rr
+        ):
+            self._notify(
+                clean_domain, "Cloudflare Families · Phản hồi chặn từ bộ lọc DNS", key
+            )
+        elif action == "warn":
+            self._notify(clean_domain, reason, key, warning=True)
+        return response
 
     def _build_dns_response(self, data: bytes, via_tcp: bool = False) -> bytes | None:
         """Xử lý gói truy vấn DNS và trả về mảng byte phản hồi (dùng chung cho cả UDP và TCP)."""
@@ -582,8 +679,28 @@ class LocalDNSProxy:
             and bool(self.web_filter.get("family_dns"))
             and action != "allow"
         )
+        can_use_doh = self._running and self.upstream_dns not in ("127.0.0.1", "::1", "localhost")
+        is_local = self._is_lan_or_portal_domain(clean_domain)
+        mode_key = "family" if family else "standard"
+        doh_urls = FAMILY_DOH_URLS if family else STANDARD_DOH_URLS
+
+        # Circuit breaker: nếu mạng hiện tại vừa được xác nhận chặn UDP/53 ra ngoài,
+        # chuyển thẳng sang DoH keep-alive (~25ms) trong 60s thay vì chờ timeout UDP 3-6s mỗi truy vấn.
+        if can_use_doh and not is_local:
+            with self._lock:
+                udp_blocked_until = self._udp_blocked_until.get(mode_key, 0.0)
+            if udp_blocked_until > time.monotonic():
+                doh_fast = self._query_upstream_doh_rfc8484(doh_urls, data, request)
+                if doh_fast is not None:
+                    response, answer = doh_fast
+                    return self._finalize_upstream_answer(
+                        response, answer, clean_domain, family, action, reason, key
+                    )
+                with self._lock:
+                    self._udp_blocked_until.pop(mode_key, None)
+
         servers = self._select_upstream_servers(clean_domain, family=family)
-        timeout_sec = 2.0 if (self._running and len(servers) > 2) else 3.0
+        timeout_sec = 1.5 if can_use_doh else 3.0
 
         for server in servers:
             try:
@@ -621,38 +738,31 @@ class LocalDNSProxy:
                             pass
 
                 self._mark_upstream_result(server, ok=True)
+                if can_use_doh and not is_local:
+                    with self._lock:
+                        self._udp_blocked_until.pop(mode_key, None)
             except (OSError, DNSError):
                 self._mark_upstream_result(server, ok=False)
                 continue
 
-            if family and any(
-                rr.rtype in (QTYPE.A, QTYPE.AAAA) and str(rr.rdata) in ("0.0.0.0", "::")
-                for rr in answer.rr
-            ):
-                self._notify(
-                    clean_domain, "Cloudflare Families · Phản hồi chặn từ bộ lọc DNS", key
-                )
-            elif action == "warn":
-                self._notify(clean_domain, reason, key, warning=True)
-            return response
+            return self._finalize_upstream_answer(
+                response, answer, clean_domain, family, action, reason, key
+            )
 
         # Dự phòng qua HTTPS (RFC 8484) khi chạy thực tế trên mạng trường học / Wi-Fi chặn cổng UDP/53
         # (Khi bật Family DNS chỉ dự phòng sang DoH của chính Cloudflare Families 1.1.1.3 để giữ bộ lọc).
-        if self._running and self.upstream_dns not in ("127.0.0.1", "::1", "localhost"):
-            doh_urls = FAMILY_DOH_URLS if family else STANDARD_DOH_URLS
+        if can_use_doh:
             doh_hit = self._query_upstream_doh_rfc8484(doh_urls, data, request)
             if doh_hit is not None:
+                if not is_local:
+                    with self._lock:
+                        self._udp_blocked_until[mode_key] = (
+                            time.monotonic() + _UDP_BLOCKED_COOLDOWN_SECONDS
+                        )
                 response, answer = doh_hit
-                if family and any(
-                    rr.rtype in (QTYPE.A, QTYPE.AAAA) and str(rr.rdata) in ("0.0.0.0", "::")
-                    for rr in answer.rr
-                ):
-                    self._notify(
-                        clean_domain, "Cloudflare Families · Phản hồi chặn từ bộ lọc DNS", key
-                    )
-                elif action == "warn":
-                    self._notify(clean_domain, reason, key, warning=True)
-                return response
+                return self._finalize_upstream_answer(
+                    response, answer, clean_domain, family, action, reason, key
+                )
 
         # Never bypass a failed Family resolver with unfiltered DNS.
         reply = request.reply()
@@ -838,6 +948,13 @@ class LocalDNSProxy:
             except OSError:
                 pass
         self._extra_sockets.clear()
+
+        if self._doh_client is not None:
+            try:
+                self._doh_client.close()
+            except Exception:
+                pass
+            self._doh_client = None
 
         if self._executor is not None:
             try:
