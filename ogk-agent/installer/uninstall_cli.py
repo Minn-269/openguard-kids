@@ -38,6 +38,7 @@ except Exception:
     pass
 
 from service.config import AGENT_CONFIG_FILE, SERVER_CERT_PATH
+from service.network_guard import restore_system_dns_on_uninstall
 
 DEFAULT_SERVICE_NAME = "OGKAgentService"
 PROGRAM_DATA_CONFIG_FILE = r"C:\ProgramData\OpenGuardKids\agent_config.json"
@@ -174,6 +175,8 @@ def cleanup_local_files(
     targets = [
         os.path.join(data_dir, "agent_config.json"),
         os.path.join(data_dir, "ipc_token.txt"),
+        os.path.join(data_dir, "ipc_port.txt"),
+        os.path.join(data_dir, "dns_backup.json"),
     ]
     if purge_data:
         targets.extend(
@@ -256,6 +259,10 @@ def run_uninstall(
 
     print(f"[Uninstall] {message}")
     stop_and_remove_service(service_name=service_name, dry_run=dry_run)
+    uninstall_data_dir = (
+        os.path.dirname(os.path.abspath(resolved_config_path)) if resolved_config_path else None
+    )
+    restore_system_dns_on_uninstall(data_dir=uninstall_data_dir, dry_run=dry_run)
     cleanup_local_files(
         config_path=resolved_config_path,
         purge_data=purge_data,

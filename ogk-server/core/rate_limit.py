@@ -28,18 +28,25 @@ _account_lockouts: dict[str, dict[str, Any]] = {}
 _lockout_lock = threading.Lock()
 
 
-def check_rate_limit(request: Request, max_requests: int = 10, window_seconds: int = 60) -> None:
+def check_rate_limit(
+    request: Request,
+    max_requests: int = 10,
+    window_seconds: int = 60,
+    scope: str | None = None,
+) -> None:
     """
-    Thực thi thuật toán Sliding Window Rate Limiter an toàn đa luồng theo IP nguồn.
-    Nếu số lượng request trong cửa sổ `window_seconds` đạt `max_requests`, trả về HTTP 429.
+    Thực thi thuật toán Sliding Window Rate Limiter an toàn đa luồng theo IP nguồn (kèm `scope` tùy chọn).
+    Khi truyền `scope` (ví dụ `refresh:<device_id>`), các máy con đứng sau cùng một IP NAT gia đình / trường học
+    không bị chặn chéo nhau khi làm mới Access Token định kỳ.
     """
     client_ip = request.client.host if request and request.client else "unknown"
+    bucket_key = f"{client_ip}:{scope}" if scope else client_ip
     now = time.monotonic()
     cutoff = now - window_seconds
 
     with _rate_limit_lock:
-        history = [ts for ts in _request_history[client_ip] if ts > cutoff]
-        _request_history[client_ip] = history
+        history = [ts for ts in _request_history[bucket_key] if ts > cutoff]
+        _request_history[bucket_key] = history
 
         if len(history) >= max_requests:
             raise HTTPException(
@@ -48,7 +55,7 @@ def check_rate_limit(request: Request, max_requests: int = 10, window_seconds: i
                 headers={"Retry-After": str(int(window_seconds))},
             )
 
-        _request_history[client_ip].append(now)
+        _request_history[bucket_key].append(now)
 
 
 def _normalize_username(username: str) -> str:

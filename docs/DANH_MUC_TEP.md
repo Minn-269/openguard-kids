@@ -204,7 +204,8 @@ Các tài liệu trong `PHÂN CÔNG/` và báo cáo thực nghiệm phản ánh 
 | [`screentime_counter.py`](../ogk-agent/service/screentime_counter.py) | Tính thời gian phiên sử dụng bằng đồng hồ đơn điệu. | Theo dõi trạng thái hoạt động, đổi ngày và cung cấp thao tác khóa máy cho bộ thực thi. |
 | [`app_controller.py`](../ogk-agent/service/app_controller.py) | Tìm ứng dụng đang hoạt động và kiểm tra tiến trình. | So tên tệp, SHA-256, ngoại lệ hệ thống và danh sách học tập. Gọi lại Agent khi chặn ứng dụng. |
 | [`policy_enforcer.py`](../ogk-agent/service/policy_enforcer.py) | Quản lý bản chính sách đang áp dụng. | Xác minh bản mới, cập nhật DNS, điều phối lịch, hạn mức, ân hạn, quét ứng dụng và xử lý lệnh khẩn. |
-| [`dns_proxy.py`](../ogk-agent/service/dns_proxy.py) | Lắng nghe DNS qua UDP trên máy trẻ. | Xử lý ngoại lệ, danh sách, chế độ nghiêm ngặt, phân loại, SafeSearch và truy vấn DNS bên ngoài. |
+| [`dns_proxy.py`](../ogk-agent/service/dns_proxy.py) | Lắng nghe DNS qua UDP và TCP trên máy trẻ. | Xử lý ngoại lệ hạ tầng, danh sách, chế độ nghiêm ngặt, phân loại, SafeSearch và truy vấn DNS bên ngoài (kèm dự phòng DoH). |
+| [`network_guard.py`](../ogk-agent/service/network_guard.py) | Bảo vệ cấu hình DNS card mạng Windows và phát hiện DNS Router. | Chống vòng lặp `127.0.0.1`, làm mới DNS cache khi mở chặn và tự động khôi phục DNS gốc khi tắt hoặc gỡ dịch vụ. |
 | [`domain_feeds.py`](../ogk-agent/service/domain_feeds.py) | Quản lý danh sách tên miền tải về. | Phân tích dữ liệu, tải nhóm được chọn, thay bản lưu hợp lệ và cung cấp số mục cho heartbeat. |
 | [`domain_classifier.py`](../ogk-agent/service/domain_classifier.py) | Phân loại tên miền bằng mô hình Naive Bayes cục bộ. | `classify` cung cấp tín hiệu cho quyết định cảnh báo hoặc chặn của DNS Proxy. |
 | [`sync_client.py`](../ogk-agent/service/sync_client.py) | Kết nối máy trẻ với Server. | Xử lý dấu nhận dạng, token, heartbeat, gửi yêu cầu, mở lại WebSocket và chuyển lệnh đến bộ thực thi. |
@@ -243,6 +244,7 @@ Các tài liệu trong `PHÂN CÔNG/` và báo cáo thực nghiệm phản ánh 
 | [`test_stage5_quan.py`](../tests/test_stage5_quan.py) | Kiểm tra báo cáo, CSV, dữ liệu mẫu, nhật ký và giao diện minh bạch. | Kiểm tra đường đọc qua IPC, thông báo Tray khi cộng giờ từ 0 phút và tài liệu bắt buộc. |
 | [`test_web_filter.py`](../tests/test_web_filter.py) | Kiểm tra quyết định DNS, ngoại lệ, phân loại và bản lưu danh sách. | Dùng tên miền mẫu và máy phân giải giả lập để thử cả trường hợp lỗi. |
 | [`test_web_policy_sync.py`](../tests/test_web_policy_sync.py) | Kiểm tra chính sách web qua nhiều thành phần trong cùng kịch bản. | Tạo DB tạm, thử nâng cấp cột, truyền chính sách có chữ ký và kiểm tra kết quả tại Agent. |
+| [`test_internet_safety.py`](../tests/test_internet_safety.py) | Kiểm tra hồi quy an toàn kết nối Internet, DNS TCP/DoH, Fail-Open, IPC và NAT. | Chạy ngoại tuyến với socket loopback và mock hệ điều hành, không tác động cấu hình mạng máy thật. |
 | [`benchmark_m4_full.py`](../tests/benchmark_m4_full.py) | Đo tài nguyên Agent, thời gian xử lý DNS và áp dụng chính sách. | Chạy riêng để tạo số liệu M4. Kiểm tra tệp kết quả trước khi cập nhật báo cáo. |
 
 <a id="tai-lieu"></a>

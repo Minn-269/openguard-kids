@@ -310,7 +310,12 @@ def refresh_agent_token_endpoint(
     Cấp mới Access Token (hạn 15 phút) cho OGK-Agent thông qua Refresh Token hợp lệ (F5 Trang 9).
     Từ chối ngay nếu thiết bị đã bị phụ huynh thu hồi (`token_revoked_at != None`) hoặc sai fingerprint.
     """
-    check_rate_limit(request, max_requests=20, window_seconds=60)
+    check_rate_limit(
+        request,
+        max_requests=20,
+        window_seconds=60,
+        scope=f"refresh:{payload.device_id}",
+    )
     device = db.get(Device, payload.device_id)
     if (
         device is None

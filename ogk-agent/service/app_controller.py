@@ -38,7 +38,34 @@ SAFE_SYSTEM_EXES = {
     "powershell.exe",
     "python.exe",
     "pythonw.exe",
+    # Các tiến trình hạ tầng mạng, Wi-Fi, bảo mật và giao diện hệ thống Windows 10/11
+    "wlanext.exe",
+    "dashost.exe",
+    "dllhost.exe",
+    "wmiprvse.exe",
+    "aggregatorhost.exe",
+    "msmpeng.exe",
+    "nissrv.exe",
+    "securityhealthservice.exe",
+    "securityhealthsystray.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "textinputhost.exe",
+    "smartscreen.exe",
+    "audiodg.exe",
+    "backgroundtaskhost.exe",
+    "applicationframehost.exe",
+    "systemsettings.exe",
+    "netsh.exe",
+    "ipconfig.exe",
 }
+
+_PROTECTED_SERVICE_ACCOUNTS = (
+    "nt authority\\system",
+    "nt authority\\local service",
+    "nt authority\\network service",
+)
 
 _MAX_SHA256_CACHE_SIZE = 1024
 _HASH_CHUNK_SIZE = 65536
@@ -166,7 +193,17 @@ class AppController:
                     and whitelist
                     and exe_name not in whitelist
                 ):
-                    block_reason = "Đang trong giờ học, chỉ cho phép các ứng dụng học tập"
+                    # Không bao giờ tắt các dịch vụ nền chạy dưới quyền hệ thống (driver Wi-Fi, VPN daemon, Antivirus)
+                    is_bg_system_service = False
+                    try:
+                        proc_user = (proc.username() or "").strip().lower()
+                        if proc_user in _PROTECTED_SERVICE_ACCOUNTS:
+                            is_bg_system_service = True
+                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                        is_bg_system_service = True
+
+                    if not is_bg_system_service:
+                        block_reason = "Đang trong giờ học, chỉ cho phép các ứng dụng học tập"
 
                 if block_reason:
                     proc.terminate()

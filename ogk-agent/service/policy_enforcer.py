@@ -28,6 +28,18 @@ from shared.policy_signing import normalize_policy, verify_policy
 from shared.web_policy import approved_host
 
 try:
+    from service.dns_proxy import DEFAULT_DOH_ENDPOINTS as _DEFAULT_DOH_ENDPOINTS
+except ImportError:
+    _DEFAULT_DOH_ENDPOINTS = []
+
+try:
+    from service.network_guard import flush_windows_dns_cache
+except ImportError:
+
+    def flush_windows_dns_cache(async_run: bool = True) -> bool:
+        return False
+
+try:
     from shared import constants as _shared_constants
 except ImportError:
     _shared_constants = None
@@ -105,6 +117,8 @@ class PolicyEnforcer:
         self.enforcement_paused: bool = False
         self.last_server_sync_at: datetime | None = None
         self._fail_open_logged: bool = False
+        self._last_dns_rules_snapshot: tuple | None = None
+        self._last_dns_paused_state: bool | None = None
 
         # Nạp chính sách đã lưu trong SQLite cục bộ (kiểm tra chữ ký HMAC nếu bản lưu có đính kèm chữ ký)
         self.current_policy: dict[str, Any] = self._load_initial_policy()
@@ -137,15 +151,67 @@ class PolicyEnforcer:
             return {}
         return cached
 
-    def _sync_dns_proxy_settings(self):
-        """Đồng bộ danh sách chặn tên miền và cờ SafeSearch xuống LocalDNSProxy."""
+    def _update_dns_pause_state(self) -> None:
+        """
+        Đồng bộ trạng thái tạm dừng lọc web xuống `LocalDNSProxy` khi:
+          - Tray UI mất nhịp tim (Anti-Stalkerware F5: `enforcement_paused == True`), hoặc
+          - Mất liên lạc Server quá 7 ngày (`FAIL_OPEN_WITH_DEFAULT_QUOTA`: `is_policy_expired() == True`).
+        Nhờ đó máy trẻ không bao giờ bị khóa chết Internet vĩnh viễn bởi luật chặn cũ hay chế độ `strict`.
+        """
         if not self.dns_proxy:
             return
-        dns_blacklist = self.current_policy.get("dns_blacklist", [])
+        should_pause = bool(self.enforcement_paused or self.is_policy_expired())
+        if callable(getattr(self.dns_proxy, "set_filtering_paused", None)):
+            self.dns_proxy.set_filtering_paused(should_pause)
+        else:
+            try:
+                self.dns_proxy.filtering_paused = should_pause
+            except AttributeError:
+                pass
+
+        if self._last_dns_paused_state is not None and self._last_dns_paused_state != should_pause:
+            if getattr(self.dns_proxy, "_running", False):
+                flush_windows_dns_cache(async_run=True)
+        self._last_dns_paused_state = should_pause
+
+    def _resolve_block_doh_setting(self, dns_blacklist: list[str]) -> bool | None:
+        """
+        Xác định trạng thái bật/tắt chặn DoH đồng bộ trung thực với công tắc `#dohEnabled` trên Dashboard:
+          1. Biến môi trường `OGK_BLOCK_DOH=0/false` luôn ưu tiên tắt chặn DoH cho mạng bắt buộc Strict DoH.
+          2. Nếu Policy có trường `block_doh_enabled` tường minh -> dùng trực tiếp.
+          3. Nếu Policy đầy đủ từ Server (có `web_filter`) -> bật chặn DoH khi danh sách chặn có chứa
+             ít nhất 1 điểm cuối trong `DEFAULT_DOH_ENDPOINTS` (khớp với công tắc DoH trên `policy_editor.html`).
+        """
+        env_doh = os.getenv("OGK_BLOCK_DOH")
+        if env_doh is not None and env_doh.strip() != "":
+            return env_doh.strip().lower() not in ("0", "false", "no", "off")
+
+        if "block_doh_enabled" in self.current_policy:
+            return bool(self.current_policy.get("block_doh_enabled"))
+
+        if "web_filter" in self.current_policy and _DEFAULT_DOH_ENDPOINTS:
+            doh_set = {d.strip().lower().strip(".") for d in _DEFAULT_DOH_ENDPOINTS if d}
+            bl_set = {str(d).strip().lower().strip(".") for d in (dns_blacklist or []) if d}
+            return bool(doh_set & bl_set)
+
+        return None
+
+    def _sync_dns_proxy_settings(self):
+        """Đồng bộ danh sách chặn, bộ lọc thông minh, SafeSearch, cờ DoH và làm mới DNS cache Windows."""
+        if not self.dns_proxy:
+            return
+        self._update_dns_pause_state()
+        if not self.current_policy:
+            return
+
+        dns_blacklist = list(self.current_policy.get("dns_blacklist") or [])
         if hasattr(self.dns_proxy, "update_blocklist"):
             self.dns_proxy.update_blocklist(dns_blacklist)
+
+        web_filter_cfg = self.current_policy.get("web_filter")
         if callable(getattr(self.dns_proxy, "configure_web_filter", None)):
-            self.dns_proxy.configure_web_filter(self.current_policy.get("web_filter"))
+            self.dns_proxy.configure_web_filter(web_filter_cfg)
+
         safe_search = bool(self.current_policy.get("safe_search_enabled", True))
         if callable(getattr(self.dns_proxy, "set_safe_search", None)):
             self.dns_proxy.set_safe_search(safe_search)
@@ -153,6 +219,36 @@ class PolicyEnforcer:
             self.dns_proxy.safe_search_enabled = safe_search
         except AttributeError:
             pass
+
+        block_doh = self._resolve_block_doh_setting(dns_blacklist)
+        if block_doh is not None:
+            if callable(getattr(self.dns_proxy, "set_block_doh", None)):
+                self.dns_proxy.set_block_doh(block_doh)
+            try:
+                self.dns_proxy.block_doh_enabled = block_doh
+            except AttributeError:
+                pass
+
+        wf_dict = web_filter_cfg if isinstance(web_filter_cfg, dict) else {}
+        rules_snapshot = (
+            tuple(sorted(str(d).strip().lower().strip(".") for d in dns_blacklist if d)),
+            tuple(sorted(str(d).strip().lower().strip(".") for d in (wf_dict.get("allowlist") or []))),
+            bool(wf_dict.get("strict", False)),
+            bool(wf_dict.get("family_dns", False)),
+            bool(wf_dict.get("adult", False)),
+            bool(wf_dict.get("gambling", False)),
+            bool(wf_dict.get("threats", False)),
+            bool(wf_dict.get("ai", False)),
+            safe_search,
+            block_doh,
+        )
+        if (
+            self._last_dns_rules_snapshot is not None
+            and rules_snapshot != self._last_dns_rules_snapshot
+            and getattr(self.dns_proxy, "_running", False)
+        ):
+            flush_windows_dns_cache(async_run=True)
+        self._last_dns_rules_snapshot = rules_snapshot
 
     def _reset_grace_period(self):
         """Hủy trạng thái đếm ngược 60s ân hạn (khi được cấp thêm giờ hoặc sang ngày mới)."""
@@ -212,6 +308,7 @@ class PolicyEnforcer:
         with self._lock:
             self.last_server_sync_at = synced_at or datetime.now()
             self._fail_open_logged = False
+            self._update_dns_pause_state()
 
     def is_policy_expired(self) -> bool:
         """
@@ -405,6 +502,7 @@ class PolicyEnforcer:
                 logger.debug(f"[PolicyEnforcer] Lỗi khi gọi check_clock_tampering: {exc}")
 
         if not self.counter.is_user_session_active():
+            self._update_dns_pause_state()
             return
 
         # 3. Chống lạm dụng (Anti-stalkerware F5): tạm ngưng chặn nếu Tray UI không gửi nhịp tim
@@ -415,6 +513,7 @@ class PolicyEnforcer:
                     "tạm dừng việc chặn và khóa máy để đảm bảo minh bạch (F5)."
                 )
             self.enforcement_paused = True
+            self._update_dns_pause_state()
             return
 
         if self.enforcement_paused:
@@ -425,6 +524,7 @@ class PolicyEnforcer:
 
         # 4. Cơ chế chính sách hết hạn sau N=7 ngày mất kết nối (FAIL_OPEN_WITH_DEFAULT_QUOTA - F4)
         policy_expired = self.is_policy_expired()
+        self._update_dns_pause_state()
         if policy_expired:
             if not self._fail_open_logged:
                 logger.warning(

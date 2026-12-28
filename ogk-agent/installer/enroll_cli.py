@@ -11,6 +11,7 @@ MỤC TIÊU:
 import argparse
 import json
 import os
+import shutil
 import socket
 import sys
 
@@ -22,8 +23,25 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
         sys.path.insert(0, _path)
 
 import httpx
-from service.config import AGENT_CONFIG_FILE
+from service.config import AGENT_CONFIG_FILE, SERVER_CERT_PATH
 from service.sync_client import compute_device_fingerprint, encrypt_sensitive_value
+
+
+def _resolve_enroll_cert_path(ca_cert_path: str | None) -> str | None:
+    """Tìm đường dẫn chứng chỉ TLS hợp lệ (hỗ trợ cả chạy từ thư mục gốc lẫn `ogk-agent/`)."""
+    candidates: list[str] = []
+    if ca_cert_path:
+        candidates.append(ca_cert_path)
+        candidates.append(os.path.join(_AGENT_DIR, ca_cert_path))
+        candidates.append(os.path.join(_INSTALLER_DIR, ca_cert_path))
+    candidates.append(os.path.join(_ROOT_DIR, "certs", "server.crt"))
+    if SERVER_CERT_PATH:
+        candidates.append(SERVER_CERT_PATH)
+
+    for path in candidates:
+        if path and os.path.exists(path):
+            return os.path.abspath(path)
+    return None
 
 
 def enroll_device(
@@ -43,7 +61,14 @@ def enroll_device(
 
     print(f"[Enroll] Đang ghép đôi thiết bị '{hostname}' với máy chủ {clean_url}...")
 
-    verify_ssl = ca_cert_path if (ca_cert_path and os.path.exists(ca_cert_path)) else False
+    resolved_cert = _resolve_enroll_cert_path(ca_cert_path)
+    strict_tls = os.getenv("OGK_REQUIRE_TLS_VERIFY", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    ) or os.getenv("OGK_ENV", "").strip().lower() == "production"
+
+    verify_ssl: str | bool = resolved_cert if resolved_cert else (True if strict_tls else False)
     if verify_ssl is False and clean_url.startswith("https://"):
         print(
             f"[Enroll] Cảnh báo: Không tìm thấy file chứng chỉ '{ca_cert_path}', "
@@ -80,6 +105,20 @@ def enroll_device(
         encrypt_sensitive_value(raw_refresh, key_dir=key_dir) if raw_refresh else None
     )
 
+    # Sao chép chứng chỉ ghim vào cùng thư mục dữ liệu bảo vệ (ProgramData) để Windows Service
+    # chạy từ C:\Windows\System32 luôn đọc được đường dẫn tuyệt đối ổn định.
+    persisted_cert_path = resolved_cert or (os.path.abspath(ca_cert_path) if ca_cert_path else "")
+    if resolved_cert:
+        local_cert_copy = os.path.join(key_dir, "server.crt")
+        try:
+            if os.path.normcase(os.path.abspath(resolved_cert)) != os.path.normcase(
+                os.path.abspath(local_cert_copy)
+            ):
+                shutil.copy2(resolved_cert, local_cert_copy)
+            persisted_cert_path = os.path.abspath(local_cert_copy)
+        except OSError:
+            persisted_cert_path = os.path.abspath(resolved_cert)
+
     config_data = {
         "server_url": clean_url,
         "device_id": data["device_id"],
@@ -89,7 +128,7 @@ def enroll_device(
         "refresh_token": encrypted_refresh,
         "access_token_expires_at": data.get("access_token_expires_at"),
         "encryption": "AES-256-GCM+DPAPI" if os.name == "nt" else "AES-256-GCM",
-        "ca_cert_path": os.path.abspath(ca_cert_path) if ca_cert_path else "",
+        "ca_cert_path": persisted_cert_path,
     }
 
     with open(target_config_file, "w", encoding="utf-8") as f:

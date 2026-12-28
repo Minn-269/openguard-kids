@@ -57,7 +57,10 @@ $ProtectedFiles = @(
     "agent_cache.db",
     "agent_cache.db-wal",
     "agent_cache.db-shm",
-    "agent_config.json"
+    "agent_config.json",
+    "agent_master.key",
+    "dns_backup.json",
+    "server.crt"
 )
 foreach ($FileName in $ProtectedFiles) {
     $TargetPath = Join-Path -Path $DataDir -ChildPath $FileName
@@ -90,6 +93,19 @@ Invoke-Icacls -Arguments @(
     "/remove:g", $SidEveryone
 )
 Write-Host "[OGK-ACL] Đã cấu hình chỉ đọc (Read-Only) cho ipc_token.txt đối với nhóm Users."
+
+$IpcPortPath = Join-Path -Path $DataDir -ChildPath "ipc_port.txt"
+if (Test-Path -LiteralPath $IpcPortPath) {
+    Invoke-Icacls -Arguments @(
+        $IpcPortPath,
+        "/inheritance:r",
+        "/grant:r", "${SidSystem}:(F)",
+        "/grant:r", "${SidAdmins}:(F)",
+        "/grant:r", "${SidUsers}:(R)",
+        "/remove:g", $SidEveryone
+    )
+    Write-Host "[OGK-ACL] Đã cấu hình chỉ đọc (Read-Only) cho ipc_port.txt đối với nhóm Users."
+}
 
 # Bước 5: In bảng kiểm chứng ACL sau khi áp dụng
 Write-Host "[OGK-ACL] Kết quả quyền NTFS hiện tại trên ${DataDir}:"

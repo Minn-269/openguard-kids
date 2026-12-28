@@ -34,6 +34,7 @@ except ImportError:
 logger = logging.getLogger("OGKIPCServer")
 
 _MAX_IPC_MESSAGE_BYTES = 1024 * 1024  # Giới hạn 1 MB chống tràn bộ nhớ trên loopback
+_FALLBACK_IPC_PORTS = (39152, 39153, 39154)  # Ngoài dải Ephemeral Port 49152-65535 của Windows
 
 
 def _get_warning_thresholds():
@@ -345,7 +346,10 @@ class LocalIPCServer:
             import httpx
 
             ca_cert = getattr(self.sync_client, "ca_cert_path", None)
-            verify_ssl = ca_cert if (ca_cert and os.path.exists(ca_cert)) else False
+            if callable(getattr(self.sync_client, "_get_httpx_verify", None)):
+                verify_ssl = self.sync_client._get_httpx_verify()
+            else:
+                verify_ssl = ca_cert if (ca_cert and os.path.exists(ca_cert)) else False
             url = f"{self.sync_client.server_url}/commands/{self.sync_client.device_id}/request-access"
             headers = {
                 "X-Device-Id": str(self.sync_client.device_id),
@@ -414,7 +418,10 @@ class LocalIPCServer:
             }
 
         ca_cert = getattr(self.sync_client, "ca_cert_path", None)
-        verify_ssl: Any = ca_cert if (ca_cert and os.path.exists(ca_cert)) else False
+        if callable(getattr(self.sync_client, "_get_httpx_verify", None)):
+            verify_ssl: Any = self.sync_client._get_httpx_verify()
+        else:
+            verify_ssl = ca_cert if (ca_cert and os.path.exists(ca_cert)) else False
         headers = {
             "X-Device-Id": str(device_id),
             "X-Agent-Token": agent_token,
@@ -557,11 +564,53 @@ class LocalIPCServer:
             except OSError:
                 pass
 
+    def _persist_active_ipc_port(self) -> None:
+        """Ghi cổng IPC thực tế ra `ipc_port.txt` cạnh `ipc_token.txt` để Tray UI tự đồng bộ."""
+        try:
+            token_dir = os.path.dirname(os.path.abspath(self.token_file_path))
+            os.makedirs(token_dir, exist_ok=True)
+            port_file = os.path.join(token_dir, "ipc_port.txt")
+            with open(port_file, "w", encoding="utf-8") as f:
+                f.write(str(self.port))
+        except OSError:
+            pass
+
     def start_background(self):
-        """Mở TCP Socket lắng nghe tại `127.0.0.1:49152` và xử lý kết nối đa luồng."""
-        server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        server_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server_sock.bind((self.host, self.port))
+        """
+        Mở TCP Socket lắng nghe tại `127.0.0.1:49152` và xử lý kết nối đa luồng.
+        Nếu cổng mặc định `49152` bị Windows Ephemeral Port chiếm dụng, tự động chuyển
+        sang dải cổng cố định `39152-39154` (ngoài dải động 49152-65535) và ghi vào `ipc_port.txt`.
+        """
+        candidate_ports = [self.port]
+        if self.port == 49152:
+            candidate_ports.extend(p for p in _FALLBACK_IPC_PORTS if p != self.port)
+
+        server_sock: socket.socket | None = None
+        last_err: OSError | None = None
+        for candidate_port in candidate_ports:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((self.host, candidate_port))
+                self.port = sock.getsockname()[1]
+                server_sock = sock
+                if candidate_port != candidate_ports[0]:
+                    logger.warning(
+                        f"[IPCServer] Cổng mặc định {candidate_ports[0]} đang bận; "
+                        f"đã chuyển an toàn sang cổng dự phòng {self.host}:{self.port}."
+                    )
+                break
+            except OSError as exc:
+                last_err = exc
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+        if server_sock is None:
+            raise last_err if last_err is not None else OSError("Không thể mở cổng IPC.")
+
+        self._persist_active_ipc_port()
         server_sock.listen(16)
         server_sock.settimeout(1.0)
 

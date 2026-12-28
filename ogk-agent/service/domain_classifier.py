@@ -21,6 +21,7 @@ TRAINING = {
         "family health education kids safety",
         "official login account help secure",
         "class portal student learn support",
+        "account login verify password recovery auth",
     ),
     "gambling": (
         "casino jackpot slots bonus",

@@ -34,7 +34,7 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from service.config import AGENT_CONFIG_FILE, DATA_DIR
+from service.config import AGENT_CONFIG_FILE, DATA_DIR, SERVER_CERT_PATH
 
 try:
     from shared import constants as _shared_constants
@@ -62,14 +62,41 @@ CLOCK_SKEW_COOLDOWN_SECONDS = 600.0
 TOKEN_REFRESH_MARGIN_SECONDS = 120.0
 
 
+def _read_windows_machine_guid() -> str | None:
+    """
+    Đọc `MachineGuid` cố định của hệ điều hành Windows từ Registry.
+    Khác với địa chỉ MAC (`uuid.getnode()`), `MachineGuid` không bao giờ thay đổi khi trẻ
+    chuyển đổi Wi-Fi / cáp LAN, bật Random Hardware Addresses hay cài thêm card mạng ảo VPN/WSL.
+    """
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+
+        access = winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0)
+        with winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Cryptography",
+            0,
+            access,
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "MachineGuid")
+            if isinstance(val, str) and val.strip():
+                return val.strip().lower()
+    except OSError:
+        pass
+    return None
+
+
 def compute_device_fingerprint() -> str:
     """Tính mã định danh thiết bị ổn định (SHA-256) phục vụ ghép đôi & làm mới Token (Mục 4.3 & F5)."""
+    hw_id = _read_windows_machine_guid() or str(uuid.getnode())
     raw_ident = "|".join(
         [
             socket.gethostname().strip().lower(),
             platform.system().strip().lower(),
             platform.machine().strip().lower(),
-            str(uuid.getnode()),
+            hw_id,
         ]
     )
     return hashlib.sha256(raw_ident.encode("utf-8")).hexdigest()
@@ -294,6 +321,42 @@ class AgentSyncClient:
         self._active_ws: Any = None
         self._ws_loop: asyncio.AbstractEventLoop | None = None
 
+    def _resolve_ca_cert_file(self) -> str | None:
+        """
+        Giải quyết đường dẫn chứng chỉ TLS ghim của Server một cách bền vững
+        (kể cả khi Windows Service khởi chạy từ `C:\\Windows\\System32` với đường dẫn tương đối cũ).
+        """
+        candidates: list[str] = []
+        if self.ca_cert_path:
+            candidates.append(self.ca_cert_path)
+            candidates.append(os.path.join(_AGENT_DIR, self.ca_cert_path))
+            candidates.append(os.path.join(_ROOT_DIR, self.ca_cert_path))
+        if self._key_dir:
+            candidates.append(os.path.join(self._key_dir, "server.crt"))
+        if DATA_DIR:
+            candidates.append(os.path.join(DATA_DIR, "server.crt"))
+        if SERVER_CERT_PATH:
+            candidates.append(SERVER_CERT_PATH)
+
+        for path in candidates:
+            if path and os.path.exists(path):
+                resolved = os.path.abspath(path)
+                self.ca_cert_path = resolved
+                return resolved
+        return None
+
+    def _get_httpx_verify(self) -> Any:
+        cert_file = self._resolve_ca_cert_file()
+        if cert_file:
+            return cert_file
+        strict_tls = os.getenv("OGK_REQUIRE_TLS_VERIFY", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ) or os.getenv("OGK_ENV", "").strip().lower() == "production"
+        if strict_tls:
+            return True
+        return False
     def _read_matching_disk_config(self) -> dict[str, Any]:
         """Đọc thêm `refresh_token`, `access_token_expires_at` từ `agent_config.json` nếu khớp `device_id`."""
         if not self.config_path or not os.path.exists(self.config_path):
@@ -335,11 +398,7 @@ class AgentSyncClient:
         if not self.refresh_token:
             return False
 
-        verify_ssl: Any = (
-            self.ca_cert_path
-            if (self.ca_cert_path and os.path.exists(self.ca_cert_path))
-            else False
-        )
+        verify_ssl: Any = self._get_httpx_verify()
         url = f"{self.server_url}/enroll/refresh"
         body = {
             "device_id": int(self.device_id),
@@ -543,11 +602,7 @@ class AgentSyncClient:
                 for key, names in feeds.domains.copy().items()
             }
 
-        verify_ssl: Any = (
-            self.ca_cert_path
-            if (self.ca_cert_path and os.path.exists(self.ca_cert_path))
-            else False
-        )
+        verify_ssl: Any = self._get_httpx_verify()
         if verify_ssl is False and self.server_url.startswith("https://"):
             logger.warning(
                 f"[SyncClient] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt verify SSL."
@@ -631,11 +686,7 @@ class AgentSyncClient:
         lên OGK-Server qua HTTPS POST `/commands/{device_id}/request-access` (NT3).
         """
         self._ensure_valid_access_token()
-        verify_ssl: Any = (
-            self.ca_cert_path
-            if (self.ca_cert_path and os.path.exists(self.ca_cert_path))
-            else False
-        )
+        verify_ssl: Any = self._get_httpx_verify()
         if verify_ssl is False and self.server_url.startswith("https://"):
             logger.warning(
                 f"[SyncClient] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt verify SSL."
@@ -683,8 +734,16 @@ class AgentSyncClient:
         """Tạo SSLContext ghim chứng chỉ gốc của Server (Certificate Pinning - F5)."""
         if not ws_url.startswith("wss://"):
             return None
-        if self.ca_cert_path and os.path.exists(self.ca_cert_path):
-            return ssl.create_default_context(cafile=self.ca_cert_path)
+        cert_file = self._resolve_ca_cert_file()
+        if cert_file:
+            return ssl.create_default_context(cafile=cert_file)
+        strict_tls = os.getenv("OGK_REQUIRE_TLS_VERIFY", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ) or os.getenv("OGK_ENV", "").strip().lower() == "production"
+        if strict_tls:
+            return ssl.create_default_context()
         logger.warning(
             f"[WS] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt xác thực chứng chỉ."
         )

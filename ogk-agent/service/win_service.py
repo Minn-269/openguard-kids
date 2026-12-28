@@ -8,6 +8,7 @@ MỤC TIÊU: Điểm khởi chạy Windows Service chạy nền dưới quyền 
 """
 
 import asyncio
+import atexit
 import json
 import logging
 import os
@@ -41,6 +42,7 @@ from service.config import (
 from service.dns_proxy import LocalDNSProxy
 from service.ipc_server import LocalIPCServer
 from service.local_cache import LocalCacheDB
+from service.network_guard import WindowsDNSGuard
 from service.policy_enforcer import PolicyEnforcer
 from service.screentime_counter import ScreenTimeCounter
 from service.sync_client import AgentSyncClient
@@ -101,6 +103,7 @@ class OGKServiceRunner:
         dry_run: bool = False,
         ipc_port: int = DEFAULT_IPC_PORT,
         dns_port: int | None = None,
+        manage_system_dns: bool | None = None,
     ):
         self.config_path = config_path
         self.db_path = db_path
@@ -112,9 +115,15 @@ class OGKServiceRunner:
             if dns_port is not None
             else int(os.getenv("OGK_DNS_PORT", str(DEFAULT_DNS_PROXY_PORT)))
         )
+        if manage_system_dns is None:
+            raw_manage = os.getenv("OGK_MANAGE_SYSTEM_DNS", "0").strip().lower()
+            self.manage_system_dns = raw_manage in ("1", "true", "yes", "on")
+        else:
+            self.manage_system_dns = bool(manage_system_dns)
 
         self.running: bool = False
         self._stop_event = threading.Event()
+        self._stop_lock = threading.Lock()
         self._stopped_once: bool = False
 
         # Các thành phần con (khởi tạo khi gọi `start()`)
@@ -123,6 +132,7 @@ class OGKServiceRunner:
         self.counter: ScreenTimeCounter | None = None
         self.app_controller: AppController | None = None
         self.dns_proxy: LocalDNSProxy | None = None
+        self.dns_guard: WindowsDNSGuard | None = None
         self.policy_enforcer: PolicyEnforcer | None = None
         self.sync_client: AgentSyncClient | None = None
         self.ipc_server: LocalIPCServer | None = None
@@ -255,13 +265,18 @@ class OGKServiceRunner:
         # 3. Bộ kiểm soát ứng dụng (chặn theo tên `.exe` và mã băm SHA-256)
         self.app_controller = AppController(on_app_blocked_callback=self._on_app_blocked)
 
-        # 4. Máy chủ DNS Proxy cục bộ
+        # 4. Máy chủ DNS Proxy cục bộ & Bộ bảo vệ cấu hình DNS card mạng Windows
+        data_dir = os.path.dirname(os.path.abspath(self.db_path))
         self.dns_proxy = LocalDNSProxy(
             listen_host=DEFAULT_DNS_PROXY_HOST,
             listen_port=self.dns_port,
             on_domain_blocked=self._on_domain_blocked,
             on_domain_warning=self._on_domain_warning,
-            feed_directory=os.path.join(os.path.dirname(self.db_path), "web-feeds"),
+            feed_directory=os.path.join(data_dir, "web-feeds"),
+        )
+        self.dns_guard = WindowsDNSGuard(
+            data_dir=data_dir,
+            manage_system_dns=self.manage_system_dns and not self.dry_run,
         )
 
         # 5. Bộ não PolicyEnforcer (sẽ gắn `ipc_server` và `sync_client` ngay sau khi khởi tạo)
@@ -324,6 +339,18 @@ class OGKServiceRunner:
         )
         dns_thread.start()
 
+        if self.dns_proxy is not None:
+            self.dns_proxy.started_event.wait(timeout=2.0)
+            if self.dns_guard is not None and not self.dry_run:
+                if self.dns_proxy.listen_port == 53 and not self.dns_proxy.using_fallback_port:
+                    if self.manage_system_dns:
+                        self.dns_guard.apply_loopback_dns(
+                            ipv6_enabled=self.dns_proxy.ipv6_enabled
+                        )
+                elif self.dns_proxy.using_fallback_port:
+                    # Nếu không mở được cổng 53 mà máy còn kẹt DNS 127.0.0.1 từ trước -> gỡ ngay để giữ Internet
+                    self.dns_guard.recover_if_port53_unavailable()
+
         if self.sync_client is not None:
             heartbeat_thread = threading.Thread(
                 target=self._heartbeat_loop,
@@ -352,40 +379,48 @@ class OGKServiceRunner:
 
     def stop(self):
         """Dừng sạch tất cả luồng nền, đóng socket IPC/DNS/WebSocket và lưu số giây đã sử dụng xuống SQLite."""
-        if self._stopped_once:
-            return
-        self._stopped_once = True
-
-        logger.info("Đang dừng OGK-Agent Service...")
         self.running = False
         self._stop_event.set()
 
-        if self.sync_client is not None and hasattr(self.sync_client, "stop_websocket"):
-            try:
-                self.sync_client.stop_websocket()
-            except Exception as exc:
-                logger.debug(f"Lỗi khi dừng WebSocket Client: {exc}")
+        with self._stop_lock:
+            if self._stopped_once:
+                return
+            self._stopped_once = True
 
-        if self.ipc_server is not None:
-            try:
-                self.ipc_server.stop()
-            except Exception as exc:
-                logger.debug(f"Lỗi khi dừng IPC Server: {exc}")
+            logger.info("Đang dừng OGK-Agent Service...")
 
-        if self.dns_proxy is not None:
-            try:
-                self.dns_proxy.stop()
-            except Exception as exc:
-                logger.debug(f"Lỗi khi dừng DNS Proxy: {exc}")
+            if self.sync_client is not None and hasattr(self.sync_client, "stop_websocket"):
+                try:
+                    self.sync_client.stop_websocket()
+                except Exception as exc:
+                    logger.debug(f"Lỗi khi dừng WebSocket Client: {exc}")
 
-        if self.local_cache is not None and self.counter is not None:
-            try:
-                today_str = datetime.now().strftime("%Y-%m-%d")
-                self.local_cache.save_daily_usage(today_str, self.counter.used_seconds_today)
-            except Exception as exc:
-                logger.debug(f"Lỗi khi lưu số giây sử dụng lúc tắt Service: {exc}")
+            if self.ipc_server is not None:
+                try:
+                    self.ipc_server.stop()
+                except Exception as exc:
+                    logger.debug(f"Lỗi khi dừng IPC Server: {exc}")
 
-        logger.info("OGK-Agent Service đã dừng an toàn.")
+            if self.dns_guard is not None:
+                try:
+                    self.dns_guard.restore()
+                except Exception as exc:
+                    logger.debug(f"Lỗi khi khôi phục cấu hình DNS hệ thống: {exc}")
+
+            if self.dns_proxy is not None:
+                try:
+                    self.dns_proxy.stop()
+                except Exception as exc:
+                    logger.debug(f"Lỗi khi dừng DNS Proxy: {exc}")
+
+            if self.local_cache is not None and self.counter is not None:
+                try:
+                    today_str = datetime.now().strftime("%Y-%m-%d")
+                    self.local_cache.save_daily_usage(today_str, self.counter.used_seconds_today)
+                except Exception as exc:
+                    logger.debug(f"Lỗi khi lưu số giây sử dụng lúc tắt Service: {exc}")
+
+            logger.info("OGK-Agent Service đã dừng an toàn.")
 
 
 if HAS_PYWIN32:
@@ -416,10 +451,41 @@ if HAS_PYWIN32:
             self.runner.start()
 
 
+_CONSOLE_CTRL_HANDLER_REF = None
+
+
+def _register_console_close_handler(target_runner: OGKServiceRunner) -> None:
+    """
+    Đảm bảo khi người dùng bấm nút [X] đóng cửa sổ PowerShell/CMD trên Windows (CTRL_CLOSE_EVENT),
+    `runner.stop()` vẫn kịp khôi phục DNS card mạng gốc trước khi tiến trình kết thúc.
+    """
+    global _CONSOLE_CTRL_HANDLER_REF
+    atexit.register(target_runner.stop)
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        handler_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+
+        def _on_ctrl_event(ctrl_type: int) -> int:
+            # 1=CTRL_BREAK, 2=CTRL_CLOSE (nút X), 5=LOGOFF, 6=SHUTDOWN
+            if ctrl_type in (1, 2, 5, 6):
+                target_runner.stop()
+            return 0
+
+        _CONSOLE_CTRL_HANDLER_REF = handler_type(_on_ctrl_event)
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(_CONSOLE_CTRL_HANDLER_REF, 1)
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1].lower() == "debug":
         dry_run_mode = "--dry-run" in sys.argv[2:]
-        runner = OGKServiceRunner(dry_run=dry_run_mode)
+        manage_dns_mode = True if "--manage-dns" in sys.argv[2:] else None
+        runner = OGKServiceRunner(dry_run=dry_run_mode, manage_system_dns=manage_dns_mode)
+        _register_console_close_handler(runner)
         try:
             runner.start()
         except KeyboardInterrupt:

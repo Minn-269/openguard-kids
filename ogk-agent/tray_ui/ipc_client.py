@@ -11,6 +11,9 @@ import socket
 from typing import Any
 
 
+_FALLBACK_IPC_PORTS = (39152, 39153, 39154)
+
+
 class TrayIPCClient:
     def __init__(
         self,
@@ -37,6 +40,34 @@ class TrayIPCClient:
         except OSError:
             return ""
 
+    def _candidate_ports(self) -> list[int]:
+        """
+        Xác định danh sách cổng IPC cần thử:
+          - Nếu dùng cổng tùy chỉnh (khác 49152, ví dụ trong unit test): chỉ dùng đúng `self.port`.
+          - Nếu đang ở cổng mặc định 49152: ưu tiên đọc `ipc_port.txt` cạnh `ipc_token.txt`
+            (phòng trường hợp cổng 49152 bị Windows Ephemeral Port chiếm và Service chuyển sang 39152).
+        """
+        ports: list[int] = []
+        if self.port in (49152, *_FALLBACK_IPC_PORTS):
+            port_file = os.path.join(
+                os.path.dirname(os.path.abspath(self.token_file_path)), "ipc_port.txt"
+            )
+            if os.path.exists(port_file):
+                try:
+                    with open(port_file, "r", encoding="utf-8") as f:
+                        discovered = int(f.read().strip())
+                    if 1 <= discovered <= 65535:
+                        ports.append(discovered)
+                except (OSError, ValueError):
+                    pass
+            if self.port not in ports:
+                ports.append(self.port)
+            for fb in _FALLBACK_IPC_PORTS:
+                if fb not in ports:
+                    ports.append(fb)
+            return ports
+        return [self.port]
+
     def send_ipc_command(
         self,
         action: str,
@@ -56,48 +87,55 @@ class TrayIPCClient:
         }
         raw_request = (json.dumps(request_obj, ensure_ascii=False) + "\n").encode("utf-8")
 
-        try:
-            with socket.create_connection((self.host, self.port), timeout=self.timeout) as sock:
-                sock.settimeout(self.timeout)
-                sock.sendall(raw_request)
-                try:
-                    sock.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
+        last_exc: Exception | None = None
+        for target_port in self._candidate_ports():
+            try:
+                with socket.create_connection(
+                    (self.host, target_port), timeout=self.timeout
+                ) as sock:
+                    sock.settimeout(self.timeout)
+                    sock.sendall(raw_request)
+                    try:
+                        sock.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
 
-                chunks = []
-                while True:
-                    chunk = sock.recv(4096)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
+                    chunks = []
+                    while True:
+                        chunk = sock.recv(4096)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
 
-            raw_response = b"".join(chunks).decode("utf-8", errors="replace").strip()
-            if not raw_response:
+                self.port = target_port
+                raw_response = b"".join(chunks).decode("utf-8", errors="replace").strip()
+                if not raw_response:
+                    return {
+                        "ok": False,
+                        "error": "Không nhận được dữ liệu phản hồi từ OGK IPC Server.",
+                        "remaining_minutes": 0,
+                    }
+
+                parsed = json.loads(raw_response)
+                if not isinstance(parsed, dict):
+                    return {
+                        "ok": False,
+                        "error": "Phản hồi IPC không đúng định dạng JSON object.",
+                        "remaining_minutes": 0,
+                    }
+                return parsed
+            except (ConnectionRefusedError, TimeoutError, OSError) as exc:
+                last_exc = exc
+                continue
+            except json.JSONDecodeError:
                 return {
                     "ok": False,
-                    "error": "Không nhận được dữ liệu phản hồi từ OGK IPC Server.",
+                    "error": "Phản hồi từ OGK IPC Server không phải JSON hợp lệ.",
                     "remaining_minutes": 0,
                 }
 
-            parsed = json.loads(raw_response)
-            if not isinstance(parsed, dict):
-                return {
-                    "ok": False,
-                    "error": "Phản hồi IPC không đúng định dạng JSON object.",
-                    "remaining_minutes": 0,
-                }
-            return parsed
-
-        except (ConnectionRefusedError, TimeoutError, OSError) as exc:
-            return {
-                "ok": False,
-                "error": f"Không thể kết nối OGK Service tại {self.host}:{self.port}: {exc}",
-                "remaining_minutes": 0,
-            }
-        except json.JSONDecodeError:
-            return {
-                "ok": False,
-                "error": "Phản hồi từ OGK IPC Server không phải JSON hợp lệ.",
-                "remaining_minutes": 0,
-            }
+        return {
+            "ok": False,
+            "error": f"Không thể kết nối OGK Service tại {self.host}:{self.port}: {last_exc}",
+            "remaining_minutes": 0,
+        }
