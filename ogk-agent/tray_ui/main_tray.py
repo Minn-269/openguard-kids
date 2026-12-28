@@ -36,12 +36,28 @@ try:
 except Exception:
     pass
 
+# Bật Per-Monitor DPI Awareness trên Windows để chữ & viền Tkinter hiển thị sắc nét (không mờ)
+if sys.platform == "win32":
+    try:
+        import ctypes
+
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            import ctypes
+
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
 import pystray
 from PIL import Image, ImageDraw
 
 from tray_ui.ipc_client import TrayIPCClient
 from tray_ui.notifications import CountdownNotifier
+from tray_ui.views import theme
 from tray_ui.views.block_popup import show_block_explanation_popup
+from tray_ui.views.home_window import show_child_home_window
 from tray_ui.views.request_dialog import show_access_request_dialog
 from tray_ui.views.transparency_window import show_transparency_window
 
@@ -55,42 +71,13 @@ STARTUP_GREETING_MESSAGE = "OpenGuard Kids đã sẵn sàng đồng hành cùng 
 BLOCKABLE_POPUP_EVENT_TYPES = {"APP_BLOCKED", "WEB_BLOCKED"}
 
 
-def create_shield_icon_image(size: int = 64) -> Image.Image:
+def create_shield_icon_image(size: int = 64, has_badge: bool = False) -> Image.Image:
     """
-    Vẽ biểu tượng chiếc khiên bảo vệ màu xanh dương bằng `Pillow` (RGBA trong suốt):
-      - Viền trắng nổi bật trên cả thanh Taskbar sáng lẫn tối của Windows 10/11.
-      - Dấu tích trắng ở giữa thể hiện sự đồng hành minh bạch (NT1).
+    Vẽ biểu tượng chiếc khiên Calm Teal chống răng cưa 2x (đồng bộ mark.svg Máy Cha):
+      - Khi `has_badge=True`: vẽ thêm chấm đỏ (#E11D48) viền trắng ở góc trên phải
+        để trẻ nhận biết ngay có phản hồi mới từ Bố/Mẹ hoặc yêu cầu đang chờ duyệt.
     """
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-
-    outer_shield = [
-        (size * 0.50, size * 0.06),
-        (size * 0.88, size * 0.18),
-        (size * 0.86, size * 0.54),
-        (size * 0.50, size * 0.94),
-        (size * 0.14, size * 0.54),
-        (size * 0.12, size * 0.18),
-    ]
-    inner_shield = [
-        (size * 0.50, size * 0.13),
-        (size * 0.81, size * 0.23),
-        (size * 0.79, size * 0.52),
-        (size * 0.50, size * 0.86),
-        (size * 0.21, size * 0.52),
-        (size * 0.19, size * 0.23),
-    ]
-
-    draw.polygon(outer_shield, fill=(29, 78, 216, 255), outline=(255, 255, 255, 255))
-    draw.polygon(inner_shield, fill=(59, 130, 246, 255))
-
-    checkmark = [
-        (size * 0.31, size * 0.49),
-        (size * 0.45, size * 0.63),
-        (size * 0.70, size * 0.36),
-    ]
-    draw.line(checkmark, fill=(255, 255, 255, 255), width=max(4, size // 11), joint="curve")
-    return img
+    return theme.draw_shield_pil(size=size, fill=theme.BRAND, has_badge=has_badge)
 
 
 def format_parent_notification(item: Any) -> tuple[str, str]:
@@ -189,6 +176,9 @@ class OGKTrayApp:
         self._seen_event_keys: set[str] = set()
         self._last_policy_version: int | None = None
         self._last_remaining_minutes: int | None = None
+        self._unread_parent_updates: int = 0
+        self._pending_child_requests: int = 0
+        self._icon_has_badge: bool = False
         self.local_change_logs: list[dict[str, str]] = []
 
         self.root: tk.Tk | None = None
@@ -247,62 +237,138 @@ class OGKTrayApp:
             except Exception as exc:
                 logger.debug(f"[OGKTrayUI] Không thể hiển thị balloon Windows: {exc}")
 
+    def _refresh_tray_badge(self) -> None:
+        """Cập nhật chấm đỏ thông báo trên biểu tượng khiên Calm Teal khi có yêu cầu / phản hồi mới."""
+        should_badge = (self._unread_parent_updates > 0) or (self._pending_child_requests > 0)
+        if self.icon is not None and should_badge != self._icon_has_badge:
+            self._icon_has_badge = should_badge
+            try:
+                self.icon.icon = create_shield_icon_image(64, has_badge=should_badge)
+            except Exception:
+                pass
+        if self.icon is not None:
+            try:
+                self.icon.update_menu()
+            except Exception:
+                pass
+
+    def _request_menu_label(self) -> str:
+        if self._unread_parent_updates > 0:
+            return f"● Có {self._unread_parent_updates} phản hồi mới từ Bố/Mẹ — Xin thêm giờ"
+        if self._pending_child_requests > 0:
+            return f"● Đang chờ Bố/Mẹ duyệt ({self._pending_child_requests}) — Xin thêm giờ"
+        return "Xin thêm giờ / Em nghĩ trang này bị chặn nhầm"
+
+    def _on_child_request_submitted(self, payload: dict[str, Any]) -> None:
+        self._pending_child_requests += 1
+        self._refresh_tray_badge()
+        self._show_balloon(
+            "Đã gửi yêu cầu cho Bố/Mẹ",
+            "Yêu cầu của em đã chuyển sang Máy Cha. Chờ bố mẹ trả lời trong giây lát nhé!",
+        )
+
     def _show_parent_response_popup(self, title: str, message: str) -> None:
-        """Hiển thị hộp thoại nhỏ báo tin vui / lời nhắn phản hồi của bố mẹ ngay trên màn hình trẻ."""
+        """Hiển thị hộp thoại phản hồi của bố mẹ chuẩn Quiet Clarity · Inter & Rounded 2x."""
         if self.root is None:
             return
+        theme.register_bundled_fonts()
         popup = tk.Toplevel(self.root)
         popup.title("OpenGuard Kids — Phản hồi từ Bố/Mẹ")
-        popup.configure(bg="#F8FAFC")
+        popup.configure(bg=theme.BG)
+        theme.apply_ogk_window_icon(popup)
 
-        header = tk.Frame(popup, bg="#16A34A", padx=16, pady=10)
-        header.pack(fill="x")
-        tk.Label(
-            header,
-            text=title,
-            font=("Segoe UI", 11, "bold"),
-            fg="#FFFFFF",
-            bg="#16A34A",
-            anchor="w",
-        ).pack(fill="x")
+        is_rejected = "chưa đồng ý" in message.lower() or "từ chối" in title.lower()
+        accent = theme.WARN if is_rejected else theme.SAFE
+        badge_bg = theme.WARN_SOFT if is_rejected else theme.SAFE_SOFT
+        badge_fg = theme.WARN_TEXT if is_rejected else theme.SAFE_TEXT
+        badge_border = theme.WARN_BORDER if is_rejected else theme.SAFE_BORDER
+        quote_bg = "#FFFDF7" if is_rejected else "#F2FBF8"
+        icon_kind = "info" if is_rejected else "check"
 
-        body = tk.Frame(popup, bg="#F8FAFC", padx=16, pady=14)
-        body.pack(fill="both", expand=True)
-        tk.Label(
-            body,
-            text=message,
-            font=("Segoe UI", 10),
-            fg="#0F172A",
-            bg="#F8FAFC",
-            justify="left",
-            wraplength=410,
-            anchor="w",
-        ).pack(fill="x")
+        def _acknowledge() -> None:
+            self._unread_parent_updates = 0
+            self._refresh_tray_badge()
+            try:
+                popup.destroy()
+            except tk.TclError:
+                pass
 
-        tk.Button(
+        popup.protocol("WM_DELETE_WINDOW", _acknowledge)
+        popup.bind("<Escape>", lambda _e: _acknowledge())
+
+        theme.build_header_strip(
             popup,
-            text="Cảm ơn Bố/Mẹ — Đã hiểu",
-            command=popup.destroy,
-            font=("Segoe UI", 10, "bold"),
-            bg="#2563EB",
-            fg="#FFFFFF",
-            relief="flat",
-            padx=16,
-            pady=6,
-            cursor="hand2",
-        ).pack(pady=(0, 12))
+            badge_text="Phản hồi NT3",
+            title=title,
+            subtitle="Phản hồi trực tiếp từ Bố/Mẹ.",
+            accent_color=accent,
+            badge_bg=badge_bg,
+            badge_fg=badge_fg,
+            badge_border=badge_border,
+            icon_kind=icon_kind,
+        )
 
-        popup.update_idletasks()
-        width, height = 450, 220
-        pos_x = max(20, (popup.winfo_screenwidth() - width) // 2)
-        pos_y = max(20, (popup.winfo_screenheight() - height) // 2)
-        popup.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
-        popup.resizable(False, False)
-        popup.attributes("-topmost", True)
-        popup.lift()
+        footer = theme.build_footer_bar(popup)
+        theme.make_button(
+            footer,
+            text="Cảm ơn Bố/Mẹ",
+            command=_acknowledge,
+            variant="primary",
+            padx=20,
+            pady=9,
+        ).pack(side="right")
+
+        body = tk.Frame(popup, bg=theme.BG, padx=22, pady=18)
+        body.pack(side="top", fill="both", expand=True)
+
+        quote_card = theme.RoundedCard(
+            body,
+            bg_card=quote_bg,
+            border_color=badge_border,
+            canvas_bg=theme.BG,
+            radius_css=12,
+            pad_x_css=16,
+            pad_y_css=14,
+            left_accent=accent,
+        )
+        quote_card.pack(fill="x")
+        theme.CrispText(
+            quote_card.body,
+            message,
+            size=13,
+            weight="regular",
+            color=theme.TEXT,
+            bg=quote_bg,
+            max_width_css=385,
+        ).pack(anchor="w")
+
+        theme.fit_and_center_window(
+            popup,
+            min_width=450,
+            min_height=230,
+            max_width=490,
+            topmost=True,
+            resizable=False,
+        )
+
+    def _open_home_window(self, icon=None, item=None) -> None:
+        """Mở cửa sổ Trang chủ Máy Con chuẩn Quiet Clarity · Calm Teal."""
+        badge_total = self._unread_parent_updates + self._pending_child_requests
+        self._unread_parent_updates = 0
+        self._refresh_tray_badge()
+        self._enqueue_ui_task(
+            lambda count=badge_total: show_child_home_window(
+                ipc_client=self.ipc,
+                parent=self.root,
+                pending_or_unread_count=count,
+                on_request_submitted=self._on_child_request_submitted,
+            )
+        )
 
     def _open_transparency_view(self, icon=None, item=None) -> None:
         """Mở cửa sổ 3 tab 'Hôm nay em đã dùng gì & Quy tắc minh bạch' trên luồng chính Tkinter."""
+        self._unread_parent_updates = 0
+        self._refresh_tray_badge()
         info = self.ipc.send_ipc_command("GET_TRANSPARENCY_INFO")
         logs_snapshot = list(self.local_change_logs)
         self._enqueue_ui_task(
@@ -321,6 +387,7 @@ class OGKTrayApp:
                 ipc_client=self.ipc,
                 default_target=default_target,
                 parent=self.root,
+                on_submitted_callback=self._on_child_request_submitted,
             )
         )
 
@@ -329,7 +396,7 @@ class OGKTrayApp:
         Tạo menu chuột phải gồm đúng 3 mục công khai cho trẻ (không có nút ẩn icon theo NT1 & F5):
           1. Thời gian còn lại: XX phút
           2. Hôm nay em đã dùng gì & Quy tắc minh bạch
-          3. Xin thêm giờ / Em nghĩ trang này bị chặn nhầm
+          3. Xin thêm giờ / Em nghĩ trang này bị chặn nhầm (có dấu ● khi đang chờ / có phản hồi mới)
         """
         return pystray.Menu(
             pystray.MenuItem(
@@ -338,12 +405,16 @@ class OGKTrayApp:
                 enabled=False,
             ),
             pystray.MenuItem(
-                "Hôm nay em đã dùng gì & Quy tắc minh bạch",
-                self._open_transparency_view,
+                "Mở trang chủ OpenGuard Kids",
+                self._open_home_window,
                 default=True,
             ),
             pystray.MenuItem(
-                "Xin thêm giờ / Em nghĩ trang này bị chặn nhầm",
+                "Góc minh bạch (Quyền riêng tư & Thời lượng)",
+                self._open_transparency_view,
+            ),
+            pystray.MenuItem(
+                lambda item: self._request_menu_label(),
                 lambda icon, item: self._open_request_dialog(),
             ),
         )
@@ -473,6 +544,10 @@ class OGKTrayApp:
         # 4. Hiển thị phản hồi duyệt / từ chối / thưởng giờ từ bố mẹ qua WebSocket
         raw_notifications = status.get("pending_ui_notifications") or []
         now_label = datetime.now().strftime("%H:%M:%S %d/%m")
+        if raw_notifications:
+            self._pending_child_requests = max(0, self._pending_child_requests - len(raw_notifications))
+            self._unread_parent_updates += len(raw_notifications)
+            self._refresh_tray_badge()
         for notif_item in raw_notifications:
             notif_title, notif_msg = format_parent_notification(notif_item)
             self.local_change_logs.append(

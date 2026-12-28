@@ -8,20 +8,27 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 from core.config import settings
 
+_db_url = settings.DATABASE_URL
+if _db_url.startswith("postgres://"):
+    _db_url = "postgresql://" + _db_url[len("postgres://") :]
+_is_sqlite = _db_url.startswith("sqlite")
+
 engine = create_engine(
-    settings.DATABASE_URL,
-    connect_args={"check_same_thread": False},
+    _db_url,
+    connect_args={"check_same_thread": False} if _is_sqlite else {},
 )
 
 
-@event.listens_for(engine, "connect")
-def set_sqlite_pragma(dbapi_connection, connection_record):
-    """Tự động bật chế độ đọc/ghi đồng thời (WAL) và kiểm tra khóa ngoại mỗi khi kết nối SQLite."""
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA journal_mode=WAL;")
-    cursor.execute("PRAGMA synchronous=NORMAL;")
-    cursor.execute("PRAGMA foreign_keys=ON;")
-    cursor.close()
+if _is_sqlite:
+
+    @event.listens_for(engine, "connect")
+    def set_sqlite_pragma(dbapi_connection, connection_record):
+        """Tự động bật chế độ đọc/ghi đồng thời (WAL) và kiểm tra khóa ngoại mỗi khi kết nối SQLite."""
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL;")
+        cursor.execute("PRAGMA synchronous=NORMAL;")
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.close()
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -48,16 +55,19 @@ def init_db():
 
     Base.metadata.create_all(bind=engine)
     # create_all only creates missing tables. Upgrade existing SQLite installations too.
-    with engine.begin() as conn:
-        conn.exec_driver_sql("BEGIN IMMEDIATE")
-        columns = conn.exec_driver_sql("PRAGMA table_info(policies)")
-        if "web_filter_json" not in {row[1] for row in columns}:
-            conn.exec_driver_sql(
-                "ALTER TABLE policies ADD COLUMN web_filter_json JSON DEFAULT '{}'"
-            )
-        columns = conn.exec_driver_sql("PRAGMA table_info(devices)")
-        if "feed_status_json" not in {row[1] for row in columns}:
-            conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN feed_status_json JSON")
-    print(
-        "[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trong SQLite trung tâm (chế độ WAL đã bật)."
-    )
+    if _is_sqlite:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("BEGIN IMMEDIATE")
+            columns = conn.exec_driver_sql("PRAGMA table_info(policies)")
+            if "web_filter_json" not in {row[1] for row in columns}:
+                conn.exec_driver_sql(
+                    "ALTER TABLE policies ADD COLUMN web_filter_json JSON DEFAULT '{}'"
+                )
+            columns = conn.exec_driver_sql("PRAGMA table_info(devices)")
+            if "feed_status_json" not in {row[1] for row in columns}:
+                conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN feed_status_json JSON")
+        print(
+            "[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trong SQLite trung tâm (chế độ WAL đã bật)."
+        )
+    else:
+        print("[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trên CSDL Cloud.")

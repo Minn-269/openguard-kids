@@ -329,7 +329,9 @@ class LocalDNSProxy:
         clean = domain.strip().lower().rstrip(".")
         if not clean:
             return False
-        if self._server_hostname and clean == self._server_hostname:
+        if self._server_hostname and (
+            clean == self._server_hostname or clean.endswith("." + self._server_hostname)
+        ):
             return True
         for infra in INFRASTRUCTURE_ALLOWLIST_DOMAINS:
             if clean == infra or clean.endswith("." + infra):

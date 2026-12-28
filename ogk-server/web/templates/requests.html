@@ -12,7 +12,12 @@
 <div class="toolbar">
     <div class="segmented request-filters" role="group" aria-label="Lọc trạng thái yêu cầu">
         {% for value, label in [('', 'Tất cả'), ('PENDING', 'Chờ duyệt'), ('APPROVED', 'Đã đồng ý'), ('REJECTED', 'Đã từ chối')] %}
-        <button type="button" class="segmented-btn" data-filter="{{ value }}" onclick="setFilter(this, this.dataset.filter)">{{ label }}</button>
+        <button type="button" class="segmented-btn" data-filter="{{ value }}" onclick="setFilter(this, this.dataset.filter)">
+            <span>{{ label }}</span>
+            {% if value == 'PENDING' %}
+            <span class="tab-red-badge" data-pending-badge{% if not pending_requests_count %} hidden{% endif %} data-pending-num>{{ pending_requests_count or 0 }}</span>
+            {% endif %}
+        </button>
         {% endfor %}
     </div>
 </div>
@@ -142,6 +147,7 @@ async function decideRequest(requestId, statusDecision, addedMinutes) {
         drafts.delete(`note-${requestId}`);
         showBanner("success", data.ws_delivered ? "Đã gửi phản hồi tới máy của con." : "Đã lưu phản hồi. Máy của con hiện ngoại tuyến.");
         await loadRequests();
+        window.ogkRefreshPendingRequests?.();
     } catch {
         showBanner("error", "Chưa gửi được phản hồi. Hãy kiểm tra kết nối.");
     } finally {

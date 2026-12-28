@@ -1,49 +1,15 @@
 """
 FILE: ogk-agent/tray_ui/views/block_popup.py
-PHỤ TRÁCH: Quang Minh - Giai đoạn 4
-MỤC TIÊU: Hộp thoại giải thích minh bạch khi một ứng dụng (.exe) hoặc trang web bị chặn
-          theo đúng Nguyên tắc NT4 (trang 2 PDF): nêu rõ tên mục bị chặn, lý do cụ thể
-          và người đặt quy tắc (Bố/Mẹ), tuyệt đối không giả báo lỗi mạng.
+PHỤ TRÁCH: Quang Minh - Giai đoạn 4 (Nâng cấp UI Quiet Clarity · Inter & Rounded 2x)
+MỤC TIÊU: Hộp thoại giải thích minh bạch (NT4) tinh gọn, ít chữ, đồng bộ 100% thẩm mỹ
+          với Dashboard Máy Cha — luôn hiển thị đầy đủ 2 nút bấm ở mọi mức DPI Windows.
 """
 
 import inspect
 import tkinter as tk
 from collections.abc import Callable
 
-
-def _acquire_window(parent: tk.Misc | None, title: str) -> tuple[tk.Toplevel, tk.Tk | None]:
-    """
-    Tạo cửa sổ `Toplevel` an toàn:
-      - Nếu đã có `parent` hoặc `tk._default_root` (chạy bên trong `OGKTrayApp`), gắn trực tiếp vào đó.
-      - Nếu gọi độc lập khi kiểm thử (chưa có `Tk` gốc), tự tạo `Tk` ẩn tạm thời và dọn sạch khi đóng.
-    """
-    master = parent if parent is not None else getattr(tk, "_default_root", None)
-    owned_root: tk.Tk | None = None
-    if master is None:
-        owned_root = tk.Tk()
-        owned_root.withdraw()
-        master = owned_root
-
-    win = tk.Toplevel(master)
-    win.title(title)
-    return win, owned_root
-
-
-def _center_and_front(win: tk.Toplevel, width: int, height: int) -> None:
-    """Căn giữa cửa sổ trên màn hình và nổi lên trên cùng để trẻ nhìn thấy ngay."""
-    win.update_idletasks()
-    screen_w = win.winfo_screenwidth()
-    screen_h = win.winfo_screenheight()
-    pos_x = max(20, (screen_w - width) // 2)
-    pos_y = max(20, (screen_h - height) // 2)
-    win.geometry(f"{width}x{height}+{pos_x}+{pos_y}")
-    win.resizable(False, False)
-    win.attributes("-topmost", True)
-    win.lift()
-    try:
-        win.focus_force()
-    except tk.TclError:
-        pass
+from tray_ui.views import theme
 
 
 def _invoke_unlock_callback(callback: Callable | None, target_name: str) -> None:
@@ -73,33 +39,27 @@ def show_block_explanation_popup(
     target_name: str,
     reason: str,
     on_request_unlock_callback: Callable | None = None,
-    rule_setter: str = "Bố/Mẹ (Phụ huynh quản lý thiết bị)",
+    rule_setter: str = "Bố/Mẹ · OpenGuard Kids",
     event_type: str = "APP_BLOCKED",
     parent: tk.Misc | None = None,
 ) -> tk.Toplevel:
     """
-    Hiển thị cửa sổ giải thích minh bạch khi ứng dụng hoặc trang web bị giới hạn (Nguyên tắc NT4):
-      - Nêu rõ tên ứng dụng / trang web (`target_name`), người đặt luật (`rule_setter`) và lý do (`reason`).
-      - Nút 1: [Đồng thuận (Đã hiểu)] -> đóng hộp thoại.
-      - Nút 2: [Xin thêm giờ / Em nghĩ trang này bị chặn nhầm] -> mở `request_dialog.py` điền sẵn `target_name`.
+    Hiển thị cửa sổ giải thích minh bạch khi ứng dụng hoặc trang web bị giới hạn (NT4):
+      - Bố cục Quiet Clarity tối giản, ít chữ, bo góc mượt, font Inter sắc nét.
+      - Đóng gói thanh nút đáy TRƯỚC thân nội dung để 2 nút luôn hiện trọn vẹn 100%.
     """
     clean_target = (target_name or "Mục chưa xác định").strip()
-    clean_reason = (
-        reason or ""
-    ).strip() or "Mục này đang nằm trong danh sách giới hạn theo quy tắc gia đình."
-    is_app = clean_target.lower().endswith(".exe") or str(event_type).upper() == "APP_BLOCKED"
-    target_kind_label = "Ứng dụng vừa tạm dừng:" if is_app else "Trang web vừa tạm chặn:"
-    request_btn_text = (
-        "Xin thêm giờ / Em nghĩ ứng dụng này bị chặn nhầm"
-        if is_app
-        else "Xin thêm giờ / Em nghĩ trang này bị chặn nhầm"
-    )
+    clean_reason = (reason or "").strip() or "Nằm trong danh sách giới hạn gia đình"
+    clean_setter = (rule_setter or "").strip()
+    if "Bố/Mẹ" in clean_setter and len(clean_setter) > 32:
+        clean_setter = "Bố/Mẹ · OpenGuard Kids"
+    elif not clean_setter:
+        clean_setter = "Bố/Mẹ · OpenGuard Kids"
 
-    win, owned_root = _acquire_window(
-        parent,
-        "OpenGuard Kids — Giải thích giới hạn minh bạch",
-    )
-    win.configure(bg="#F8FAFC")
+    is_app = clean_target.lower().endswith(".exe") or str(event_type).upper() == "APP_BLOCKED"
+    title_text = "Ứng dụng tạm dừng" if is_app else "Trang web tạm chặn"
+
+    win, owned_root = theme.acquire_window(parent, "OpenGuard Kids — Thông báo giới hạn")
 
     def _close_popup() -> None:
         try:
@@ -116,139 +76,113 @@ def show_block_explanation_popup(
         _invoke_unlock_callback(on_request_unlock_callback, clean_target)
 
     win.protocol("WM_DELETE_WINDOW", _close_popup)
+    win.bind("<Escape>", lambda _e: _close_popup())
 
-    # Thanh tiêu đề xanh dương thân thiện (không dùng giao diện đỏ hù dọa trẻ)
-    header = tk.Frame(win, bg="#1D4ED8", padx=18, pady=12)
-    header.pack(fill="x")
-    tk.Label(
-        header,
-        text="Khiên Bảo Vệ Minh Bạch — OpenGuard Kids",
-        font=("Segoe UI", 12, "bold"),
-        fg="#FFFFFF",
-        bg="#1D4ED8",
-        anchor="w",
-    ).pack(fill="x")
-    tk.Label(
-        header,
-        text="Thông báo trung thực cho em (đây là quy tắc bảo vệ, KHÔNG phải lỗi mạng)",
-        font=("Segoe UI", 9),
-        fg="#DBEAFE",
-        bg="#1D4ED8",
-        anchor="w",
-    ).pack(fill="x", pady=(2, 0))
-
-    # Nội dung chi tiết: Mục bị chặn + Ai đặt luật + Lý do cụ thể
-    body = tk.Frame(win, bg="#F8FAFC", padx=18, pady=14)
-    body.pack(fill="both", expand=True)
-
-    card = tk.Frame(
-        body,
-        bg="#FFFFFF",
-        highlightbackground="#CBD5E1",
-        highlightthickness=1,
-        padx=14,
-        pady=12,
+    # 1. Đầu cửa sổ tối giản với icon khiên mảnh + tiêu đề gọn
+    theme.build_header_strip(
+        win,
+        badge_text="Quy tắc NT4",
+        title=title_text,
+        subtitle="Quy tắc bảo vệ gia đình, không phải lỗi mạng.",
+        accent_color=theme.DANGER,
+        badge_bg=theme.DANGER_SOFT,
+        badge_fg=theme.DANGER_TEXT,
+        badge_border=theme.DANGER_BORDER,
+        icon_kind="shield_block",
     )
-    card.pack(fill="both", expand=True)
 
-    tk.Label(
-        card,
-        text=target_kind_label,
-        font=("Segoe UI", 9, "bold"),
-        fg="#475569",
-        bg="#FFFFFF",
-        anchor="w",
-    ).pack(fill="x")
-    tk.Label(
-        card,
-        text=clean_target,
-        font=("Segoe UI", 12, "bold"),
-        fg="#B91C1C",
-        bg="#FFFFFF",
-        anchor="w",
-    ).pack(fill="x", pady=(1, 8))
-
-    tk.Label(
-        card,
-        text="Người đặt quy tắc:",
-        font=("Segoe UI", 9, "bold"),
-        fg="#475569",
-        bg="#FFFFFF",
-        anchor="w",
-    ).pack(fill="x")
-    tk.Label(
-        card,
-        text=rule_setter,
-        font=("Segoe UI", 10),
-        fg="#0F172A",
-        bg="#FFFFFF",
-        anchor="w",
-    ).pack(fill="x", pady=(1, 8))
-
-    tk.Label(
-        card,
-        text="Lý do cụ thể:",
-        font=("Segoe UI", 9, "bold"),
-        fg="#475569",
-        bg="#FFFFFF",
-        anchor="w",
-    ).pack(fill="x")
-    tk.Label(
-        card,
-        text=clean_reason,
-        font=("Segoe UI", 10),
-        fg="#1E293B",
-        bg="#FFFFFF",
-        justify="left",
-        wraplength=450,
-        anchor="w",
-    ).pack(fill="x", pady=(1, 6))
-
-    tk.Label(
-        body,
-        text="Nếu em cần dùng cho việc học hoặc nghĩ mục này bị chặn nhầm, em có thể nhắn cho bố mẹ ở nút bên dưới nhé!",
-        font=("Segoe UI", 9, "italic"),
-        fg="#334155",
-        bg="#F8FAFC",
-        justify="left",
-        wraplength=480,
-        anchor="w",
-    ).pack(fill="x", pady=(10, 0))
-
-    # Hàng 2 nút hành động theo đúng yêu cầu NT4
-    btn_bar = tk.Frame(win, bg="#F8FAFC", padx=18, pady=12)
-    btn_bar.pack(fill="x")
-
-    tk.Button(
-        btn_bar,
-        text="Đồng thuận (Đã hiểu)",
+    # 2. Thanh nút đáy bo góc (pack trước body để tuyệt đối không bao giờ cắt nút)
+    footer = theme.build_footer_bar(win)
+    theme.make_button(
+        footer,
+        text="Đã hiểu",
         command=_close_popup,
-        font=("Segoe UI", 10, "bold"),
-        bg="#E2E8F0",
-        fg="#0F172A",
-        activebackground="#CBD5E1",
-        relief="flat",
-        padx=14,
-        pady=7,
-        cursor="hand2",
-    ).pack(side="left")
+        variant="outline",
+        padx=18,
+        pady=9,
+    ).pack(side="left", padx=(0, 12))
 
-    tk.Button(
-        btn_bar,
-        text=request_btn_text,
+    theme.make_button(
+        footer,
+        text="Xin mở / Thêm giờ",
         command=_on_request_clicked,
-        font=("Segoe UI", 10, "bold"),
-        bg="#2563EB",
-        fg="#FFFFFF",
-        activebackground="#1D4ED8",
-        activeforeground="#FFFFFF",
-        relief="flat",
-        padx=14,
-        pady=7,
-        cursor="hand2",
+        variant="primary",
+        padx=18,
+        pady=9,
     ).pack(side="right")
 
-    _center_and_front(win, 530, 360)
+    # 3. Thân thẻ trắng bo góc 14px tinh gọn
+    body = tk.Frame(win, bg=theme.BG, padx=22, pady=18)
+    body.pack(side="top", fill="both", expand=True)
+
+    card = theme.RoundedCard(
+        body,
+        bg_card=theme.SURFACE,
+        border_color=theme.BORDER,
+        canvas_bg=theme.BG,
+        radius_css=14,
+        pad_x_css=18,
+        pad_y_css=16,
+    )
+    card.pack(fill="x")
+    c = card.body
+
+    # Pill tên miền / ứng dụng monospace nổi bật
+    theme.PillBadge(
+        c,
+        text=clean_target,
+        bg_pill=theme.DANGER_SOFT,
+        fg=theme.DANGER_TEXT,
+        border=theme.DANGER_BORDER,
+        canvas_bg=theme.SURFACE,
+        size=13,
+        weight="bold",
+        mono=True,
+        pad_x=12,
+        pad_y=6,
+    ).pack(anchor="w")
+
+    tk.Frame(c, bg=theme.BORDER, height=1).pack(fill="x", pady=(14, 12))
+
+    # Hàng thông tin gọn 2 mục: Lý do & Thiết lập
+    row_reason = tk.Frame(c, bg=theme.SURFACE)
+    row_reason.pack(fill="x", pady=(0, 10))
+    theme.CrispText(row_reason, "Lý do", size=11, weight="medium", color=theme.MUTED, bg=theme.SURFACE).pack(anchor="w")
+    theme.CrispText(
+        row_reason,
+        clean_reason,
+        size=13,
+        weight="semibold",
+        color=theme.TEXT,
+        bg=theme.SURFACE,
+        max_width_css=390,
+    ).pack(anchor="w", pady=(2, 0))
+
+    row_setter = tk.Frame(c, bg=theme.SURFACE)
+    row_setter.pack(fill="x")
+    theme.CrispText(row_setter, "Thiết lập bởi", size=11, weight="medium", color=theme.MUTED, bg=theme.SURFACE).pack(anchor="w")
+    theme.CrispText(
+        row_setter,
+        clean_setter,
+        size=12,
+        weight="medium",
+        color=theme.TEXT_SEC,
+        bg=theme.SURFACE,
+        max_width_css=390,
+    ).pack(anchor="w", pady=(2, 0))
+
+    # Một dòng gợi ý ngắn gọn bên dưới thẻ
+    theme.CrispText(
+        body,
+        "Cần dùng cho việc học? Bấm “Xin mở / Thêm giờ” để gửi lời nhắn cho bố mẹ.",
+        size=11,
+        weight="regular",
+        color=theme.MUTED,
+        bg=theme.BG,
+        max_width_css=430,
+    ).pack(anchor="w", pady=(12, 0))
+
+    theme.fit_and_center_window(win, min_width=470, min_height=320, max_width=520, topmost=True, resizable=False)
 
     if owned_root is not None:
         owned_root.mainloop()

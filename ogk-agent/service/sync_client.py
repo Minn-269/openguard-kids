@@ -247,6 +247,30 @@ def decrypt_sensitive_value(value: str, key_dir: str | None = None) -> str:
     return plain.decode("utf-8")
 
 
+def is_public_https_url(url: str) -> bool:
+    """
+    Nhận diện URL HTTPS trỏ tới tên miền công khai trên Internet (Cloudflare Tunnel
+    `*.trycloudflare.com`, `*.ngrok-free.app`, Render/VPS/domain thật) thay vì IP LAN/localhost.
+    Dùng để tự động xác thực bằng kho chứng chỉ CA chuẩn của hệ điều hành thay vì ghim `server.crt` tự ký.
+    """
+    raw = str(url or "").strip()
+    if not raw.lower().startswith("https://"):
+        return False
+    try:
+        host = (urlparse(raw).hostname or "").strip().lower().rstrip(".")
+    except ValueError:
+        return False
+    if not host or host == "localhost" or "." not in host:
+        return False
+    if host.endswith((".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")):
+        return False
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        return not (ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local)
+    except ValueError:
+        return True
+
+
 def should_trust_env_proxy(url: str) -> bool:
     """
     Tránh đẩy nhầm lưu lượng tới `OGK-Server` cục bộ/LAN (`127.0.0.1`, `192.168.x.y`, `10.x`,
@@ -356,18 +380,27 @@ class AgentSyncClient:
         """
         Giải quyết đường dẫn chứng chỉ TLS ghim của Server một cách bền vững
         (kể cả khi Windows Service khởi chạy từ `C:\\Windows\\System32` với đường dẫn tương đối cũ).
+        Nếu `ca_cert_path == "system"` hoặc kết nối HTTPS tới tên miền công khai không chỉ định file `.crt`,
+        trả `None` để dùng kho chứng chỉ CA gốc của hệ điều hành (hỗ trợ chạy 2 máy khác mạng qua Internet).
         """
+        raw_cert = str(self.ca_cert_path or "").strip()
+        if raw_cert.lower() == "system":
+            return None
+        if not raw_cert and is_public_https_url(self.server_url):
+            return None
+
         candidates: list[str] = []
-        if self.ca_cert_path:
-            candidates.append(self.ca_cert_path)
-            candidates.append(os.path.join(_AGENT_DIR, self.ca_cert_path))
-            candidates.append(os.path.join(_ROOT_DIR, self.ca_cert_path))
-        if self._key_dir:
-            candidates.append(os.path.join(self._key_dir, "server.crt"))
-        if DATA_DIR:
-            candidates.append(os.path.join(DATA_DIR, "server.crt"))
-        if SERVER_CERT_PATH:
-            candidates.append(SERVER_CERT_PATH)
+        if raw_cert:
+            candidates.append(raw_cert)
+            candidates.append(os.path.join(_AGENT_DIR, raw_cert))
+            candidates.append(os.path.join(_ROOT_DIR, raw_cert))
+        if not is_public_https_url(self.server_url):
+            if self._key_dir:
+                candidates.append(os.path.join(self._key_dir, "server.crt"))
+            if DATA_DIR:
+                candidates.append(os.path.join(DATA_DIR, "server.crt"))
+            if SERVER_CERT_PATH:
+                candidates.append(SERVER_CERT_PATH)
 
         for path in candidates:
             if path and os.path.exists(path):
@@ -377,9 +410,13 @@ class AgentSyncClient:
         return None
 
     def _get_httpx_verify(self) -> Any:
+        if str(self.ca_cert_path or "").strip().lower() == "system":
+            return True
         cert_file = self._resolve_ca_cert_file()
         if cert_file:
             return cert_file
+        if is_public_https_url(self.server_url):
+            return True
         strict_tls = os.getenv("OGK_REQUIRE_TLS_VERIFY", "").strip().lower() in (
             "1",
             "true",
@@ -774,12 +811,16 @@ class AgentSyncClient:
         }
 
     def _build_ws_ssl_context(self, ws_url: str) -> ssl.SSLContext | None:
-        """Tạo SSLContext ghim chứng chỉ gốc của Server (Certificate Pinning - F5)."""
+        """Tạo SSLContext ghim chứng chỉ LAN (server.crt) hoặc dùng kho CA hệ thống cho tên miền Internet."""
         if not ws_url.startswith("wss://"):
             return None
+        if str(self.ca_cert_path or "").strip().lower() == "system":
+            return ssl.create_default_context()
         cert_file = self._resolve_ca_cert_file()
         if cert_file:
             return ssl.create_default_context(cafile=cert_file)
+        if is_public_https_url(self.server_url):
+            return ssl.create_default_context()
         strict_tls = os.getenv("OGK_REQUIRE_TLS_VERIFY", "").strip().lower() in (
             "1",
             "true",
@@ -798,7 +839,8 @@ class AgentSyncClient:
     def _build_ws_connect_kwargs(self, ws_url: str) -> dict[str, Any]:
         """
         Tự động tương thích giữa `websockets>=14` (`additional_headers`)
-        và `websockets 12-13` (`extra_headers`).
+        và `websockets 12-13` (`extra_headers`), đồng thời bật keepalive ping/pong 20s
+        để giữ vững kết nối WebSocket xuyên qua Cloudflare Tunnel / NAT 4G.
         """
         headers = {
             "X-Agent-Token": str(self.agent_token),
@@ -814,6 +856,13 @@ class AgentSyncClient:
             kwargs["additional_headers"] = headers
         else:
             kwargs["extra_headers"] = headers
+
+        if "ping_interval" in params:
+            kwargs["ping_interval"] = 20
+        if "ping_timeout" in params:
+            kwargs["ping_timeout"] = 20
+        if "close_timeout" in params:
+            kwargs["close_timeout"] = 10
 
         ssl_context = self._build_ws_ssl_context(ws_url)
         if ssl_context is not None:
@@ -910,6 +959,8 @@ class AgentSyncClient:
             except Exception as exc:
                 if self._ws_stop_requested:
                     break
+                if "1008" in str(exc) and self.refresh_token:
+                    await asyncio.to_thread(self.refresh_access_token)
                 logger.warning(f"[WS] Mất kết nối ({exc}), thử nối lại sau {backoff}s...")
                 steps = max(1, int(backoff * 2))
                 for _ in range(steps):

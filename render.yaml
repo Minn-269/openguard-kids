@@ -1,0 +1,27 @@
+# OpenGuard Kids — Render Blueprint (Triển khai 1 chạm OGK-Server miễn phí có HTTPS + WebSocket)
+# Cách dùng trên render.com: New + -> Blueprint -> chọn repo Minn-269/openguard-kids -> Apply.
+
+services:
+  - type: web
+    name: openguard-kids-server
+    runtime: python
+    plan: free
+    autoDeploy: true
+    buildCommand: pip install -r ogk-server/requirements.txt
+    startCommand: cd ogk-server && uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: OGK_ENV
+        value: production
+      - key: OGK_JWT_SECRET
+        generateValue: true
+      - key: OGK_TUNNEL_MODE
+        value: "true"
+      - key: OGK_TRUST_PROXY
+        value: "true"
+      - key: OGK_COOKIE_SECURE
+        value: auto
+      - key: OGK_AUTO_SEED
+        value: "true"

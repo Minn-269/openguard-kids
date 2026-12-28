@@ -294,7 +294,8 @@ class OGKServiceRunner:
         if self.agent_config is not None:
             server_url = str(self.agent_config["server_url"])
             self.dns_proxy.set_server_url(server_url)
-            ca_cert_path = self.agent_config.get("ca_cert_path") or SERVER_CERT_PATH
+            raw_ca_cert = self.agent_config.get("ca_cert_path")
+            ca_cert_path = raw_ca_cert if raw_ca_cert is not None else SERVER_CERT_PATH
             self.sync_client = AgentSyncClient(
                 server_url=server_url,
                 device_id=int(self.agent_config["device_id"]),

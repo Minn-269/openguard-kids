@@ -8,6 +8,7 @@ MỤC TIÊU:
 """
 
 import math
+import os
 import threading
 import time
 from collections import defaultdict
@@ -28,6 +29,31 @@ _account_lockouts: dict[str, dict[str, Any]] = {}
 _lockout_lock = threading.Lock()
 
 
+def extract_client_ip(request: Request | None) -> str:
+    """
+    Lấy IP nguồn thực tế của client:
+      - Tin `CF-Connecting-IP` / `X-Forwarded-For` khi request đi qua reverse proxy cục bộ
+        (`127.0.0.1` / `::1`, ví dụ Cloudflare Tunnel / Nginx) hoặc môi trường Cloud Reverse Proxy
+        (`RENDER=true` hoặc `OGK_TRUST_PROXY=true`).
+    """
+    direct_ip = request.client.host if (request is not None and request.client is not None) else "unknown"
+    trust_proxy = (
+        direct_ip in ("127.0.0.1", "::1")
+        or os.getenv("RENDER", "").strip().lower() == "true"
+        or os.getenv("OGK_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes", "on")
+    )
+    if request is not None and trust_proxy:
+        cf_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+        if cf_ip:
+            return cf_ip
+        xff = (request.headers.get("x-forwarded-for") or "").strip()
+        if xff:
+            first_hop = xff.split(",", 1)[0].strip()
+            if first_hop:
+                return first_hop
+    return direct_ip
+
+
 def check_rate_limit(
     request: Request,
     max_requests: int = 10,
@@ -39,7 +65,7 @@ def check_rate_limit(
     Khi truyền `scope` (ví dụ `refresh:<device_id>`), các máy con đứng sau cùng một IP NAT gia đình / trường học
     không bị chặn chéo nhau khi làm mới Access Token định kỳ.
     """
-    client_ip = request.client.host if request and request.client else "unknown"
+    client_ip = extract_client_ip(request)
     bucket_key = f"{client_ip}:{scope}" if scope else client_ip
     now = time.monotonic()
     cutoff = now - window_seconds

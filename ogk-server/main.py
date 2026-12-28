@@ -5,8 +5,16 @@ MỤC TIÊU: Điểm khởi chạy của OGK-Server (FastAPI + Uvicorn trên n�
 
 import os
 import ssl
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+# Đảm bảo import được cả nội bộ `ogk-server/` lẫn gói `shared/` khi chạy trên Render / Cloud
+_SERVER_DIR = str(Path(__file__).resolve().parent)
+_ROOT_DIR = str(Path(__file__).resolve().parent.parent)
+for _p in (_SERVER_DIR, _ROOT_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 import uvicorn
 from api import audit, auth, commands, enroll, events, policy, reports
@@ -19,8 +27,16 @@ from web import routes as web_routes
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Khởi tạo bảng và nâng cấp SQLite trước khi nhận yêu cầu."""
+    """Khởi tạo bảng, nâng cấp DB và tự nạp tài khoản demo nếu bật OGK_AUTO_SEED (Render)."""
     init_db()
+    if os.getenv("OGK_AUTO_SEED", "").strip().lower() in ("1", "true", "yes", "on"):
+        try:
+            from seed import seed_demo_data
+
+            seed_demo_data()
+            print("[OGK-Server] Đã tự kiểm tra & khởi tạo dữ liệu demo (OGK_AUTO_SEED=true).")
+        except Exception as exc:
+            print(f"[OGK-Server] Cảnh báo khi tự chạy seed_demo_data: {exc}")
     yield
 
 
@@ -46,15 +62,34 @@ def create_app() -> FastAPI:
     app.include_router(audit.router, prefix="/audit", tags=["Nhật ký Hệ thống"])
     app.include_router(web_routes.router, tags=["Giao diện Web Phụ huynh"])
 
+    @app.get("/health", tags=["Hệ thống"])
+    def health_check():
+        """Điểm kiểm tra sức khỏe cho Render / Load Balancer / giám sát uptime."""
+        return {"status": "ok", "service": "openguard-kids-server"}
+
     return app
 
 
 app = create_app()
 
 if __name__ == "__main__":
+    tunnel_mode = os.getenv("OGK_TUNNEL_MODE", "").strip().lower() in ("1", "true", "yes", "on")
     cert_exists = os.path.exists(settings.SSL_CERT_PATH) and os.path.exists(settings.SSL_KEY_PATH)
 
-    if cert_exists:
+    if tunnel_mode:
+        print("======================================================================")
+        print(f"[Máy chủ OGK] Khởi chạy chế độ Reverse Proxy / Internet Tunnel tại http://127.0.0.1:{settings.PORT}")
+        print("[Máy chủ OGK] TLS HTTPS được kết cuối bởi Cloudflare Tunnel / Reverse Proxy phía trước.")
+        print("======================================================================")
+        uvicorn.run(
+            "main:app",
+            host=settings.HOST,
+            port=settings.PORT,
+            reload=False,
+            proxy_headers=True,
+            forwarded_allow_ips="127.0.0.1",
+        )
+    elif cert_exists:
         print("======================================================================")
         print("[Máy chủ OGK] Đã tìm thấy chứng chỉ số TLS hợp lệ!")
         print(

@@ -87,10 +87,12 @@ class Settings:
     PROJECT_NAME: str = "OpenGuard Kids Server"
     ENVIRONMENT: str = os.getenv("OGK_ENV", "development").strip().lower()
     HOST: str = os.getenv("OGK_HOST", "0.0.0.0")
-    PORT: int = int(os.getenv("OGK_PORT", "8443"))
+    PORT: int = int(os.getenv("PORT") or os.getenv("OGK_PORT", "8443"))
 
-    # Đường dẫn cơ sở dữ liệu SQLite trung tâm
-    DATABASE_URL: str = os.getenv("OGK_DB_URL", "sqlite:///./ogk_central.db")
+    # Đường dẫn cơ sở dữ liệu (mặc định SQLite cục bộ; hỗ trợ OGK_DB_URL / DATABASE_URL trên Cloud)
+    DATABASE_URL: str = (
+        os.getenv("OGK_DB_URL") or os.getenv("DATABASE_URL") or "sqlite:///./ogk_central.db"
+    )
 
     # Khóa bí mật ký JWT & HMAC-SHA256 (đọc từ biến môi trường, không hardcode)
     JWT_SECRET_KEY: str = _resolve_jwt_secret(ENVIRONMENT)

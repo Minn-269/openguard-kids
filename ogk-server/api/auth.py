@@ -14,11 +14,14 @@ MỤC TIÊU: Xác thực tài khoản phụ huynh và phiên làm việc an toà
             vào Audit Log phục vụ gỡ cài đặt hợp pháp (`uninstall_cli.py` — F4).
 """
 
+import os
+
 from core.config import settings
 from core.database import get_db
 from core.rate_limit import (
     check_account_lockout,
     check_rate_limit,
+    extract_client_ip,
     record_failed_login,
     reset_failed_logins,
 )
@@ -71,10 +74,22 @@ class UninstallVerifyRequest(BaseModel):
 
 
 def _get_client_ip(request: Request | None) -> str | None:
-    """Lấy địa chỉ IP nguồn từ Request để ghi đầy đủ vào Nhật ký kiểm toán (Audit Log)."""
-    if request is not None and request.client is not None:
-        return request.client.host
-    return None
+    """Lấy địa chỉ IP nguồn thực tế từ Request (hỗ trợ cả chạy trực tiếp lẫn sau Cloudflare Tunnel)."""
+    ip = extract_client_ip(request)
+    return None if ip == "unknown" else ip
+
+
+def _resolve_cookie_secure(request: Request | None) -> bool:
+    """
+    Hỗ trợ `OGK_COOKIE_SECURE=auto` để khi chạy sau Cloudflare Tunnel / Reverse Proxy:
+      - Truy cập qua `https://*.trycloudflare.com` (có `X-Forwarded-Proto: https`) tự bật `Secure=True`.
+      - Truy cập cục bộ `http://127.0.0.1:8080` tự dùng `Secure=False`.
+    """
+    raw_mode = os.getenv("OGK_COOKIE_SECURE", "").strip().lower()
+    if raw_mode == "auto" and request is not None:
+        fwd_proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
+        return request.url.scheme == "https" or fwd_proto == "https"
+    return settings.COOKIE_SECURE
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -201,11 +216,12 @@ def login_parent(
         ip_address=client_ip,
     )
 
+    cookie_secure = _resolve_cookie_secure(request)
     response.set_cookie(
         key="access_token",
         value=token,
         httponly=True,
-        secure=settings.COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=settings.COOKIE_SAMESITE,
         max_age=max_age_seconds,
     )
@@ -213,7 +229,7 @@ def login_parent(
         key=settings.CSRF_COOKIE_NAME,
         value=csrf_token,
         httponly=False,
-        secure=settings.COOKIE_SECURE,
+        secure=cookie_secure,
         samesite=settings.COOKIE_SAMESITE,
         max_age=max_age_seconds,
     )

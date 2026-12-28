@@ -27,6 +27,7 @@ from service.config import AGENT_CONFIG_FILE, SERVER_CERT_PATH
 from service.sync_client import (
     compute_device_fingerprint,
     encrypt_sensitive_value,
+    is_public_https_url,
     should_trust_env_proxy,
 )
 
@@ -65,19 +66,28 @@ def enroll_device(
 
     print(f"[Enroll] Đang ghép đôi thiết bị '{hostname}' với máy chủ {clean_url}...")
 
-    resolved_cert = _resolve_enroll_cert_path(ca_cert_path)
+    raw_cert_arg = (ca_cert_path or "").strip()
+    use_system_ca = raw_cert_arg.lower() == "system" or (
+        is_public_https_url(clean_url) and raw_cert_arg in ("", "../certs/server.crt")
+    )
+
+    resolved_cert = None if use_system_ca else _resolve_enroll_cert_path(raw_cert_arg)
     strict_tls = os.getenv("OGK_REQUIRE_TLS_VERIFY", "").strip().lower() in (
         "1",
         "true",
         "yes",
     ) or os.getenv("OGK_ENV", "").strip().lower() == "production"
 
-    verify_ssl: str | bool = resolved_cert if resolved_cert else (True if strict_tls else False)
-    if verify_ssl is False and clean_url.startswith("https://"):
-        print(
-            f"[Enroll] Cảnh báo: Không tìm thấy file chứng chỉ '{ca_cert_path}', "
-            "tạm tắt kiểm tra SSL trong chế độ phát triển."
-        )
+    if use_system_ca:
+        verify_ssl: str | bool = True
+        print("[Enroll] Đang xác thực HTTPS công khai bằng kho chứng chỉ CA hệ thống (xuyên mạng Internet).")
+    else:
+        verify_ssl = resolved_cert if resolved_cert else (True if strict_tls else False)
+        if verify_ssl is False and clean_url.startswith("https://"):
+            print(
+                f"[Enroll] Cảnh báo: Không tìm thấy file chứng chỉ '{ca_cert_path}', "
+                "tạm tắt kiểm tra SSL trong chế độ phát triển."
+            )
 
     try:
         with httpx.Client(
@@ -113,19 +123,21 @@ def enroll_device(
         encrypt_sensitive_value(raw_refresh, key_dir=key_dir) if raw_refresh else None
     )
 
-    # Sao chép chứng chỉ ghim vào cùng thư mục dữ liệu bảo vệ (ProgramData) để Windows Service
-    # chạy từ C:\Windows\System32 luôn đọc được đường dẫn tuyệt đối ổn định.
-    persisted_cert_path = resolved_cert or (os.path.abspath(ca_cert_path) if ca_cert_path else "")
-    if resolved_cert:
-        local_cert_copy = os.path.join(key_dir, "server.crt")
-        try:
-            if os.path.normcase(os.path.abspath(resolved_cert)) != os.path.normcase(
-                os.path.abspath(local_cert_copy)
-            ):
-                shutil.copy2(resolved_cert, local_cert_copy)
-            persisted_cert_path = os.path.abspath(local_cert_copy)
-        except OSError:
-            persisted_cert_path = os.path.abspath(resolved_cert)
+    # Sao chép chứng chỉ ghim cho mạng LAN; riêng tên miền HTTPS công khai lưu `"system"` để dùng CA hệ thống.
+    if use_system_ca:
+        persisted_cert_path = "system"
+    else:
+        persisted_cert_path = resolved_cert or (os.path.abspath(ca_cert_path) if ca_cert_path else "")
+        if resolved_cert:
+            local_cert_copy = os.path.join(key_dir, "server.crt")
+            try:
+                if os.path.normcase(os.path.abspath(resolved_cert)) != os.path.normcase(
+                    os.path.abspath(local_cert_copy)
+                ):
+                    shutil.copy2(resolved_cert, local_cert_copy)
+                persisted_cert_path = os.path.abspath(local_cert_copy)
+            except OSError:
+                persisted_cert_path = os.path.abspath(resolved_cert)
 
     config_data = {
         "server_url": clean_url,

@@ -26,18 +26,20 @@
         <div class="metric-label"><span>Trực tuyến</span></div>
         <div class="metric-value">{{ online_devices }} {% if total_devices %}<span class="metric-unit">/ {{ total_devices }}</span>{% endif %}</div>
     </div>
-    <a class="metric-cell" href="/requests-view?status=PENDING">
+    <a class="metric-cell{{ ' has-pending-alert' if pending else '' }}" href="/requests-view?status=PENDING" data-pending-kpi-card>
         {{ studio.object('letter') }}
-        <div class="metric-label"><span><span class="desktop-label">Yêu cầu </span><span class="capitalize-mobile">chờ duyệt</span></span></div>
-        <div class="metric-value">{{ pending }}</div>
+        <div class="metric-label">
+            <span><span class="desktop-label">Yêu cầu </span><span class="capitalize-mobile">chờ duyệt</span></span>
+            <span class="kpi-red-dot" data-pending-badge{% if not pending %} hidden{% endif %} aria-label="Đang có yêu cầu mới"></span>
+        </div>
+        <div class="metric-value" data-pending-kpi-value>{{ pending }}</div>
     </a>
 </section>
-{% if pending %}
-<a href="/requests-view?status=PENDING" class="notice-strip pending">
-    {{ icon("clock") }}<span><strong>{{ pending }} yêu cầu</strong> đang chờ bạn phản hồi.</span>
+<a id="dashboardPendingStrip" href="/requests-view?status=PENDING" class="notice-strip pending"{% if not pending %} hidden{% endif %}>
+    <span class="red-pulse-dot" aria-hidden="true"></span>
+    <span><strong data-pending-strip-count>{{ pending }} yêu cầu</strong> đang chờ bạn phản hồi.</span>
     <strong>Xem<span class="desktop-label"> yêu cầu</span> {{ icon("arrow") }}</strong>
 </a>
-{% endif %}
 
 <section id="enrollBox" class="card" hidden>
     <h2 class="card-title">Ghép nối máy tính Windows</h2>
@@ -215,7 +217,9 @@ async function createEnrollmentCode(e) {
         form.hidden = true;
         result.hidden = false;
         result.querySelector(".code-chip").textContent = data.enrollment_code;
-        result.querySelector("code").textContent = `python installer/enroll_cli.py --server ${location.origin} --code ${data.enrollment_code} --cert ../certs/server.crt`;
+        const isPublicHttps = location.protocol === "https:" && !/^(localhost|\d+\.\d+\.\d+\.\d+)$/i.test(location.hostname);
+        const certArg = isPublicHttps ? "system" : "../certs/server.crt";
+        result.querySelector("code").textContent = `python installer/enroll_cli.py --server ${location.origin} --code ${data.enrollment_code} --cert ${certArg}`;
         result.querySelector("button").focus();
     } catch {
         showBanner("error", "Không thể kết nối để tạo mã.");

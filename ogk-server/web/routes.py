@@ -109,6 +109,16 @@ def _build_device_cards(db: Session, parent_id: int) -> list[dict[str, Any]]:
     return cards
 
 
+def _count_pending_requests(db: Session, parent_id: int) -> int:
+    """Đếm số yêu cầu từ con đang ở trạng thái PENDING thuộc phụ huynh này."""
+    return (
+        db.query(AccessRequest)
+        .join(Device, AccessRequest.device_id == Device.id)
+        .filter(Device.parent_id == parent_id, AccessRequest.status == "PENDING")
+        .count()
+    )
+
+
 @router.get("/", response_class=HTMLResponse)
 def dashboard_page(request: Request, db: Session = Depends(get_db)):
     """Trang tổng quan điều khiển thiết bị trên điện thoại phụ huynh."""
@@ -117,12 +127,7 @@ def dashboard_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse(url="/login", status_code=302)
 
     device_cards = _build_device_cards(db, parent.id)
-    pending_requests_count = (
-        db.query(AccessRequest)
-        .join(Device, AccessRequest.device_id == Device.id)
-        .filter(Device.parent_id == parent.id, AccessRequest.status == "PENDING")
-        .count()
-    )
+    pending_requests_count = _count_pending_requests(db, parent.id)
 
     return templates.TemplateResponse(
         request=request,
@@ -147,6 +152,7 @@ def policy_editor_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse(url="/login", status_code=302)
 
     devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
+    pending_requests_count = _count_pending_requests(db, parent.id)
     # Dùng cùng danh mục với quy tắc mặc định khi ghép nối máy của con.
     catalog = Path(__file__).resolve().parents[2] / "shared" / "domain_categories_200.json"
     try:
@@ -156,7 +162,12 @@ def policy_editor_page(request: Request, db: Session = Depends(get_db)):
     return templates.TemplateResponse(
         request=request,
         name="policy_editor.html",
-        context={"parent": parent, "devices": devices, "domain_categories": categories},
+        context={
+            "parent": parent,
+            "devices": devices,
+            "domain_categories": categories,
+            "pending_requests_count": pending_requests_count,
+        },
     )
 
 
@@ -167,10 +178,15 @@ def requests_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse(url="/login", status_code=302)
 
     devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
+    pending_requests_count = _count_pending_requests(db, parent.id)
     return templates.TemplateResponse(
         request=request,
         name="requests.html",
-        context={"parent": parent, "devices": devices},
+        context={
+            "parent": parent,
+            "devices": devices,
+            "pending_requests_count": pending_requests_count,
+        },
     )
 
 
@@ -181,10 +197,15 @@ def reports_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse(url="/login", status_code=302)
 
     devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
+    pending_requests_count = _count_pending_requests(db, parent.id)
     return templates.TemplateResponse(
         request=request,
         name="reports.html",
-        context={"parent": parent, "devices": devices},
+        context={
+            "parent": parent,
+            "devices": devices,
+            "pending_requests_count": pending_requests_count,
+        },
     )
 
 
@@ -195,10 +216,15 @@ def audit_page(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse(url="/login", status_code=302)
 
     devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
+    pending_requests_count = _count_pending_requests(db, parent.id)
     return templates.TemplateResponse(
         request=request,
         name="audit_log.html",
-        context={"parent": parent, "devices": devices},
+        context={
+            "parent": parent,
+            "devices": devices,
+            "pending_requests_count": pending_requests_count,
+        },
     )
 
 

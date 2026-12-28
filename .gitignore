@@ -24,6 +24,7 @@ dist/
 # Biến môi trường & Khóa riêng tư TLS (chỉ giữ lại .env.example)
 .env
 certs/server.crt
+certs/server_from_parent.crt
 certs/*.key
 certs/*.pem
 

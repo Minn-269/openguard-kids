@@ -28,8 +28,12 @@
         <a href="{{ url }}" class="{{ 'bottom-nav-item' if mobile else 'sidebar-link' }}{{ ' active' if path == url }}"
            data-nav-path="{{ url }}" {% if path == url %}aria-current="page"{% endif %}>
             {{ icon(symbol) }}<span>{{ short if mobile else label }}</span>
-            {% if not mobile and symbol == "message" and pending_requests_count %}
-                <span class="nav-count">{{ pending_requests_count }}</span>
+            {% if symbol == "message" %}
+                {% if mobile %}
+                    <span class="bottom-nav-dot" data-pending-badge{% if not pending_requests_count %} hidden{% endif %}>{{ pending_requests_count or 0 }}</span>
+                {% else %}
+                    <span class="nav-count nav-count-alert" data-pending-badge{% if not pending_requests_count %} hidden{% endif %}><span class="red-pulse-dot" aria-hidden="true"></span><span data-pending-num>{{ pending_requests_count or 0 }}</span></span>
+                {% endif %}
             {% endif %}
         </a>
     {% endfor %}
@@ -54,9 +58,9 @@
             return headers;
         }
     </script>
-    <link rel="stylesheet" href="/static/css/mobile.css?v=6">
+    <link rel="stylesheet" href="/static/css/mobile.css?v=7">
     <script defer src="/static/vendor/htmx-1.9.12.min.js"></script>
-    <script src="/static/js/shell.js"></script>
+    <script src="/static/js/shell.js?v=2"></script>
 </head>
 <body class="{{ 'auth-page' if auth_page else 'app-page' }}">
     <aside id="ogkSidebar" class="app-sidebar" aria-label="Điều hướng máy tính">
@@ -104,6 +108,9 @@
         {% block content %}{% endblock %}
     </main>
     <nav id="ogkBottomNav" class="bottom-nav" aria-label="Điều hướng điện thoại">{{ navigation(true) }}</nav>
+    {% if not auth_page %}
+    <div id="ogkLiveToastStack" class="live-toast-stack" aria-live="polite" aria-atomic="true"></div>
+    {% endif %}
     <script>_syncThemeIcons();</script>
 </body>
 </html>
