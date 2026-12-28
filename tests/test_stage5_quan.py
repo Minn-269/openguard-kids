@@ -14,12 +14,13 @@ MỤC TIÊU: Kiểm thử tự động toàn diện các hạng mục Giai đo�
           8. Giao diện Web Mobile-first (`/reports-view`, `/audit-view`, `/dashboard`, `/requests-view` + CSRF header).
           9. Tích hợp E2E `LocalIPCServer` (`GET_NT5_SERVER_DATA`) <-> Server Reports/Audit <-> `transparency_window.py`.
          10. Kiểm tra bộ tài liệu bắt buộc (`docs/PRIVACY.md`, `docs/AI_USAGE.md`, `README.md`) & an toàn dữ liệu.
+         11. Kiểm tra Tray khi máy hết giờ rồi được cộng thêm qua heartbeat.
 
 Cách chạy (từ thư mục gốc dự án openguard-kids):
     python tests/test_stage5_quan.py
 """
+
 import csv
-from datetime import datetime, timedelta
 import io
 import json
 import os
@@ -27,8 +28,7 @@ import shutil
 import socket
 import sys
 import tempfile
-import threading
-import time
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -62,11 +62,12 @@ from shared.schemas import AgentEventItem, HeartbeatRequest, PolicyPayload  # no
 _ORIG_CWD = os.getcwd()
 os.chdir(SERVER_DIR)
 try:
-    from core.database import SessionLocal, engine as server_engine, init_db  # noqa: E402
-    from main import app as server_app  # noqa: E402
-    from models.device import Device  # noqa: E402
-    from models.event import Event  # noqa: E402
-    from seed import (  # noqa: E402
+    from core.database import SessionLocal, init_db
+    from core.database import engine as server_engine
+    from main import app as server_app
+    from models.device import Device
+    from models.event import Event
+    from seed import (
         DEMO_AGENT_TOKEN,
         DEMO_PASSWORD,
         DEMO_USERNAME,
@@ -76,7 +77,6 @@ finally:
     os.chdir(_ORIG_CWD)
 
 from service.ipc_server import LocalIPCServer  # noqa: E402
-from tray_ui.ipc_client import TrayIPCClient  # noqa: E402
 from tray_ui.views.transparency_window import (  # noqa: E402
     extract_server_report_highlights,
     fetch_nt5_server_data,
@@ -132,7 +132,9 @@ def _register_and_get_token(username: str, password: str = "MatKhauAnToan999!") 
 # Kịch bản 1: Chuẩn hóa shared/ (constants, schemas, domain_categories_200.json)
 # ==============================================================================
 def test_01_shared_contracts_and_220_domains():
-    check(constants.CMD_PURGE_CACHE == "PURGE_CACHE", "shared/constants.py định nghĩa CMD_PURGE_CACHE")
+    check(
+        constants.CMD_PURGE_CACHE == "PURGE_CACHE", "shared/constants.py định nghĩa CMD_PURGE_CACHE"
+    )
     check(
         len(constants.F3_CANONICAL_EVENT_TYPES) == 9,
         "shared/constants.py định nghĩa đủ 9 loại sự kiện chuẩn F3",
@@ -151,7 +153,10 @@ def test_01_shared_contracts_and_220_domains():
     check(ev.child_id == 1 and ev.policy_id == 2, "AgentEventItem hỗ trợ child_id & policy_id (F3)")
 
     pol = PolicyPayload(version=3, safe_search_enabled=True, app_blacklist_sha256=["a" * 64])
-    check(pol.version == 3 and pol.safe_search_enabled is True, "PolicyPayload giữ nguyên tập trường ký HMAC-SHA256")
+    check(
+        pol.version == 3 and pol.safe_search_enabled is True,
+        "PolicyPayload giữ nguyên tập trường ký HMAC-SHA256",
+    )
 
     hb = HeartbeatRequest(device_id=1, child_id=1, used_minutes_today=20, current_policy_version=1)
     check(hb.child_id == 1, "HeartbeatRequest hỗ trợ child_id")
@@ -169,7 +174,10 @@ def test_01_shared_contracts_and_220_domains():
         "khong_phu_hop_mo_phong",
         "chua_phan_loai",
     }
-    check(required_6_f2.issubset(set(cats.keys())), "Có đủ 6 nhóm phân loại bắt buộc của F2 (kể cả chua_phan_loai)")
+    check(
+        required_6_f2.issubset(set(cats.keys())),
+        "Có đủ 6 nhóm phân loại bắt buộc của F2 (kể cả chua_phan_loai)",
+    )
     check("doh_endpoints" in cats, "Có nhóm doh_endpoints phục vụ đối phó DoH")
     check("default_policy_6_11" in data, "Có cấu hình chính sách mặc định cho trẻ 6–11 tuổi")
 
@@ -191,20 +199,32 @@ def test_02_seed_demo_data_idempotency():
         ev_count_1 = db.query(Event).filter(Event.device_id == info_1["device_minh_id"]).count()
         dev_minh = db.get(Device, info_1["device_minh_id"])
         dev_an = db.get(Device, info_1["device_an_id"])
-        check(dev_minh is not None and dev_an is not None, "Tạo đủ 2 thiết bị cho 2 hồ sơ trẻ (Bé Minh & Bé An)")
-        check(dev_minh.child_id != dev_an.child_id, "Minh họa rõ mô hình 1 phụ huynh : n trẻ : m thiết bị")
+        check(
+            dev_minh is not None and dev_an is not None,
+            "Tạo đủ 2 thiết bị cho 2 hồ sơ trẻ (Bé Minh & Bé An)",
+        )
+        check(
+            dev_minh.child_id != dev_an.child_id,
+            "Minh họa rõ mô hình 1 phụ huynh : n trẻ : m thiết bị",
+        )
 
     # Chạy lần 2 liên tiếp: không được nhân đôi bản ghi
     info_2 = seed_demo_data()
     with SessionLocal() as db:
         ev_count_2 = db.query(Event).filter(Event.device_id == info_2["device_minh_id"]).count()
-    check(ev_count_1 == ev_count_2 and ev_count_1 > 50, f"seed_demo_data() idempotent ({ev_count_1} sự kiện 14 ngày)")
+    check(
+        ev_count_1 == ev_count_2 and ev_count_1 > 50,
+        f"seed_demo_data() idempotent ({ev_count_1} sự kiện 14 ngày)",
+    )
 
     r_login = HTTPS_CLIENT.post(
         "/auth/login",
         json={"username": DEMO_USERNAME, "password": DEMO_PASSWORD},
     )
-    check(r_login.status_code == 200, "Đăng nhập thành công bằng tài khoản phuhuynh_demo / MatKhauAnToan123!")
+    check(
+        r_login.status_code == 200,
+        "Đăng nhập thành công bằng tài khoản phuhuynh_demo / MatKhauAnToan123!",
+    )
     CTX["demo_token"] = r_login.json()["access_token"]
     CTX["dev_minh_id"] = info_1["device_minh_id"]
     CTX["dev_an_id"] = info_1["device_an_id"]
@@ -223,12 +243,27 @@ def test_03_reports_summary_parent():
 
     check(body["viewer_role"] == "parent", "viewer_role == 'parent'")
     check(len(body["daily_usage_minutes"]) == 7, "Chuỗi daily_usage_minutes có đúng 7 ngày")
-    check(len(body["weekly_usage_by_week"]) == 4, "Chuỗi weekly_usage_by_week có đủ 4 tuần gần nhất (F3)")
-    check(body["weekly_total_minutes"] > 0, f"Tổng thời lượng tuần > 0 ({body['weekly_total_minutes']} phút)")
-    check(1 <= len(body["top_apps"]) <= 10, f"Top 10 ứng dụng trả về {len(body['top_apps'])} mục (<= 10)")
-    check(1 <= len(body["top_domains"]) <= 10, f"Top 10 tên miền trả về {len(body['top_domains'])} mục (<= 10)")
+    check(
+        len(body["weekly_usage_by_week"]) == 4,
+        "Chuỗi weekly_usage_by_week có đủ 4 tuần gần nhất (F3)",
+    )
+    check(
+        body["weekly_total_minutes"] > 0,
+        f"Tổng thời lượng tuần > 0 ({body['weekly_total_minutes']} phút)",
+    )
+    check(
+        1 <= len(body["top_apps"]) <= 10,
+        f"Top 10 ứng dụng trả về {len(body['top_apps'])} mục (<= 10)",
+    )
+    check(
+        1 <= len(body["top_domains"]) <= 10,
+        f"Top 10 tên miền trả về {len(body['top_domains'])} mục (<= 10)",
+    )
     check(len(body["recent_requests"]) >= 2, "Báo cáo kèm danh sách yêu cầu gần đây của trẻ")
-    check("20-20-20" in body.get("eye_care_tip_20_20_20", ""), "Có gợi ý nghỉ mắt 20-20-20 cho học sinh tiểu học")
+    check(
+        "20-20-20" in body.get("eye_care_tip_20_20_20", ""),
+        "Có gợi ý nghỉ mắt 20-20-20 cho học sinh tiểu học",
+    )
     CTX["parent_summary"] = body
 
 
@@ -245,7 +280,10 @@ def test_04_reports_nt5_rbac_and_anti_idor():
         "X-Agent-Token": DEMO_AGENT_TOKEN,
     }
     r_child = HTTPS_CLIENT.get(f"/reports/{dev_id}/summary?days=7", headers=child_headers)
-    check(r_child.status_code == 200, "Trẻ em (child-view) truy cập báo cáo của chính máy mình -> HTTP 200 (NT5)")
+    check(
+        r_child.status_code == 200,
+        "Trẻ em (child-view) truy cập báo cáo của chính máy mình -> HTTP 200 (NT5)",
+    )
     c_body = r_child.json()
     p_body = CTX["parent_summary"]
     check(c_body["viewer_role"] == "child-view", "viewer_role == 'child-view'")
@@ -258,7 +296,10 @@ def test_04_reports_nt5_rbac_and_anti_idor():
 
     # 2. Trẻ em cố đọc báo cáo của thiết bị khác (Bé An) -> bị chặn 403
     r_child_idor = HTTPS_CLIENT.get(f"/reports/{other_dev_id}/summary", headers=child_headers)
-    check(r_child_idor.status_code == 403, "Chống IDOR: child-view không thể đọc báo cáo của thiết bị khác (HTTP 403)")
+    check(
+        r_child_idor.status_code == 403,
+        "Chống IDOR: child-view không thể đọc báo cáo của thiết bị khác (HTTP 403)",
+    )
 
     # 3. Phụ huynh khác cố đọc báo cáo của Bé Minh -> bị chặn 403
     stranger_token = _register_and_get_token("parent_stranger_s5")
@@ -266,7 +307,10 @@ def test_04_reports_nt5_rbac_and_anti_idor():
         f"/reports/{dev_id}/summary",
         headers={"Authorization": f"Bearer {stranger_token}"},
     )
-    check(r_parent_idor.status_code == 403, "Chống IDOR: Phụ huynh khác bị từ chối HTTP 403 khi xem báo cáo")
+    check(
+        r_parent_idor.status_code == 403,
+        "Chống IDOR: Phụ huynh khác bị từ chối HTTP 403 khi xem báo cáo",
+    )
 
     # 4. Vai trò `admin` đọc được phục vụ kiểm toán hệ thống
     admin_token = _register_and_get_token("admin_ogk")
@@ -276,7 +320,10 @@ def test_04_reports_nt5_rbac_and_anti_idor():
         f"/reports/{dev_id}/summary",
         headers={"Authorization": f"Bearer {admin_token}"},
     )
-    check(r_admin.status_code == 200 and r_admin.json()["viewer_role"] == "admin", "Vai trò admin truy cập hợp lệ")
+    check(
+        r_admin.status_code == 200 and r_admin.json()["viewer_role"] == "admin",
+        "Vai trò admin truy cập hợp lệ",
+    )
 
 
 # ==============================================================================
@@ -290,14 +337,20 @@ def test_05_reports_csv_export():
     )
     check(r_csv.status_code == 200, "GET /reports/{id}/export.csv trả về HTTP 200")
     check("text/csv" in r_csv.headers.get("content-type", ""), "Content-Type là text/csv")
-    check(r_csv.content.startswith(b"\xef\xbb\xbf"), "Tệp CSV có UTF-8 BOM mở trực tiếp trên Excel không lỗi tiếng Việt")
+    check(
+        r_csv.content.startswith(b"\xef\xbb\xbf"),
+        "Tệp CSV có UTF-8 BOM mở trực tiếp trên Excel không lỗi tiếng Việt",
+    )
 
     decoded = r_csv.content.decode("utf-8-sig")
     rows = list(csv.reader(io.StringIO(decoded)))
     flat_text = "\n".join(",".join(r) for r in rows)
     check("THỜI LƯỢNG SỬ DỤNG THEO TỪNG NGÀY" in flat_text, "CSV có bảng thời lượng theo ngày")
     check("TỔNG HỢP THEO TUẦN" in flat_text, "CSV có bảng tổng hợp 4 tuần")
-    check("TOP 10 ỨNG DỤNG" in flat_text and "TOP 10 TÊN MIỀN" in flat_text, "CSV có bảng Top 10 App & Top 10 Web")
+    check(
+        "TOP 10 ỨNG DỤNG" in flat_text and "TOP 10 TÊN MIỀN" in flat_text,
+        "CSV có bảng Top 10 App & Top 10 Web",
+    )
 
     # Chống IDOR trên endpoint xuất CSV
     r_idor = HTTPS_CLIENT.get(
@@ -316,13 +369,22 @@ def test_06_audit_log_pagination_and_diff():
 
     r_p1 = HTTPS_CLIENT.get(f"/audit?device_id={dev_id}&page=1&page_size=2", headers=headers)
     r_p2 = HTTPS_CLIENT.get(f"/audit?device_id={dev_id}&page=2&page_size=2", headers=headers)
-    check(r_p1.status_code == 200 and r_p2.status_code == 200, "Phân trang GET /audit trang 1 & trang 2 trả về HTTP 200")
+    check(
+        r_p1.status_code == 200 and r_p2.status_code == 200,
+        "Phân trang GET /audit trang 1 & trang 2 trả về HTTP 200",
+    )
 
     b1, b2 = r_p1.json(), r_p2.json()
-    check(b1["total"] >= 4 and b1["total_pages"] >= 2, f"Tổng số bản ghi Audit Log = {b1['total']} (>= 4)")
+    check(
+        b1["total"] >= 4 and b1["total_pages"] >= 2,
+        f"Tổng số bản ghi Audit Log = {b1['total']} (>= 4)",
+    )
     ids_p1 = {it["id"] for it in b1["items"]}
     ids_p2 = {it["id"] for it in b2["items"]}
-    check(len(ids_p1) == 2 and ids_p1.isdisjoint(ids_p2), "Các trang phân trang không bị trùng bản ghi")
+    check(
+        len(ids_p1) == 2 and ids_p1.isdisjoint(ids_p2),
+        "Các trang phân trang không bị trùng bản ghi",
+    )
 
     # Lọc theo action=UPDATE_POLICY và kiểm tra đầy đủ trường F4 (actor, ip_address, old_value, new_value)
     r_pol = HTTPS_CLIENT.get(f"/audit?device_id={dev_id}&action=UPDATE_POLICY", headers=headers)
@@ -348,9 +410,15 @@ def test_07_audit_nt5_child_view_and_anti_idor():
 
     # Trẻ gọi GET /audit không truyền device_id -> tự động giới hạn vào đúng thiết bị của trẻ
     r_child = HTTPS_CLIENT.get("/audit?page=1&page_size=20", headers=child_headers)
-    check(r_child.status_code == 200, "Trẻ em (child-view) xem được Nhật ký thay đổi luật của bố mẹ (NT5)")
+    check(
+        r_child.status_code == 200,
+        "Trẻ em (child-view) xem được Nhật ký thay đổi luật của bố mẹ (NT5)",
+    )
     c_data = r_child.json()
-    check(c_data["viewer_role"] == "child-view" and c_data["total"] >= 3, "child-view nhận đầy đủ lịch sử của máy mình")
+    check(
+        c_data["viewer_role"] == "child-view" and c_data["total"] >= 3,
+        "child-view nhận đầy đủ lịch sử của máy mình",
+    )
     check(
         all(item["device_id"] == dev_id for item in c_data["items"]),
         "child-view chỉ nhận các bản ghi thuộc đúng device_id của mình",
@@ -358,14 +426,20 @@ def test_07_audit_nt5_child_view_and_anti_idor():
 
     # Trẻ cố xem Audit Log của thiết bị khác -> 403
     r_child_other = HTTPS_CLIENT.get(f"/audit?device_id={other_dev_id}", headers=child_headers)
-    check(r_child_other.status_code == 403, "Chống IDOR: child-view bị chặn HTTP 403 khi xem Audit Log máy khác")
+    check(
+        r_child_other.status_code == 403,
+        "Chống IDOR: child-view bị chặn HTTP 403 khi xem Audit Log máy khác",
+    )
 
     # Phụ huynh khác cố xem Audit Log của Bé Minh -> 403
     r_stranger = HTTPS_CLIENT.get(
         f"/audit?device_id={dev_id}",
         headers={"Authorization": f"Bearer {CTX['stranger_token']}"},
     )
-    check(r_stranger.status_code == 403, "Chống IDOR: Phụ huynh khác bị chặn HTTP 403 khi xem Audit Log")
+    check(
+        r_stranger.status_code == 403,
+        "Chống IDOR: Phụ huynh khác bị chặn HTTP 403 khi xem Audit Log",
+    )
 
 
 # ==============================================================================
@@ -378,13 +452,19 @@ def test_08_web_views_and_csrf_compatibility():
         with TestClient(server_app, base_url="https://testserver") as web_client:
             # Chưa đăng nhập -> chuyển hướng về /login
             r_unauth = web_client.get("/reports-view", follow_redirects=False)
-            check(r_unauth.status_code in (302, 307), "Truy cập /reports-view chưa đăng nhập tự chuyển hướng về /login")
+            check(
+                r_unauth.status_code in (302, 307),
+                "Truy cập /reports-view chưa đăng nhập tự chuyển hướng về /login",
+            )
 
             r_login = web_client.post(
                 "/auth/login",
                 json={"username": DEMO_USERNAME, "password": DEMO_PASSWORD},
             )
-            check(r_login.status_code == 200, "Đăng nhập nhận Cookie HttpOnly + Secure trên phiên HTTPS")
+            check(
+                r_login.status_code == 200,
+                "Đăng nhập nhận Cookie HttpOnly + Secure trên phiên HTTPS",
+            )
 
             r_rep = web_client.get("/reports-view")
             check(r_rep.status_code == 200, "Render trang /reports-view thành công (HTTP 200)")
@@ -397,7 +477,10 @@ def test_08_web_views_and_csrf_compatibility():
             )
 
             r_aud = web_client.get("/audit-view")
-            check(r_aud.status_code == 200 and "changeAuditPage" in r_aud.text, "Render trang /audit-view thành công")
+            check(
+                r_aud.status_code == 200 and "changeAuditPage" in r_aud.text,
+                "Render trang /audit-view thành công",
+            )
 
             r_dash = web_client.get("/")
             r_req = web_client.get("/requests-view")
@@ -430,7 +513,11 @@ def test_09_ipc_nt5_bridge_with_transparency_window():
             return False
 
     mock_enforcer = MagicMock()
-    mock_enforcer.current_policy = {"version": 2, "weekday_quota_minutes": 90, "weekend_quota_minutes": 150}
+    mock_enforcer.current_policy = {
+        "version": 2,
+        "weekday_quota_minutes": 90,
+        "weekend_quota_minutes": 150,
+    }
 
     ipc_srv = LocalIPCServer(
         policy_enforcer=mock_enforcer,
@@ -494,7 +581,9 @@ def test_10_stage5_documentation_completeness():
     with open(privacy_path, "r", encoding="utf-8") as f:
         priv_txt = f.read()
     check(
-        "Mục đích" in priv_txt and "90 ngày" in priv_txt and ("tiểu học" in priv_txt.lower() or "dành cho các em" in priv_txt.lower()),
+        "Mục đích" in priv_txt
+        and "90 ngày" in priv_txt
+        and ("tiểu học" in priv_txt.lower() or "dành cho các em" in priv_txt.lower()),
         "PRIVACY.md có bảng ánh xạ dữ liệu (90 ngày) VÀ phiên bản dành riêng cho trẻ đọc",
     )
 
@@ -508,27 +597,94 @@ def test_10_stage5_documentation_completeness():
     with open(readme_path, "r", encoding="utf-8") as f:
         readme_txt = f.read()
     check(
-        "phuhuynh_demo" in readme_txt and "MatKhauAnToan123!" in readme_txt and "seed.py" in readme_txt,
+        "phuhuynh_demo" in readme_txt
+        and "MatKhauAnToan123!" in readme_txt
+        and "seed.py" in readme_txt,
         "README.md hướng dẫn rõ seed.py và tài khoản demo phuhuynh_demo / MatKhauAnToan123!",
+    )
+
+
+def test_11_tray_time_added_after_zero():
+    """Kiểm tra hai đường thông báo mà không khởi tạo cửa sổ hay biểu tượng thật."""
+    with patch.dict(os.environ, {"PYSTRAY_BACKEND": "dummy"}):
+        from tray_ui.main_tray import OGKTrayApp
+
+    ipc = MagicMock()
+    ipc.send_ipc_command.side_effect = [
+        {"ok": True, "policy_version": 1, "remaining_minutes": 0},
+        {"ok": True, "policy_version": 2, "remaining_minutes": 15},
+        {"ok": True, "policy_version": 2, "remaining_minutes": 15},
+        {
+            "ok": True,
+            "policy_version": 3,
+            "remaining_minutes": 30,
+            "pending_ui_notifications": [{"message": "Thêm thời gian làm bài"}],
+        },
+    ]
+    tray = OGKTrayApp(ipc_client=ipc)
+    tray._poll_status_once()
+    check(not tray.local_change_logs, "Lần đọc đầu tiên chưa phải thay đổi chính sách")
+    tray._poll_status_once()
+    check("+15 phút" in tray.local_change_logs[-1]["detail"], "Báo đúng số phút cộng khi còn 0")
+    tray._poll_status_once()
+    check(len(tray.local_change_logs) == 1, "Không lặp lại thông báo cùng phiên bản")
+    tray._poll_status_once()
+    check(
+        len(tray.local_change_logs) == 2
+        and "Thêm thời gian làm bài" in tray.local_change_logs[-1]["detail"],
+        "Có lời nhắn trực tiếp thì không gửi thêm thông báo dự phòng",
     )
 
 
 def main() -> int:
     print("=" * 74)
-    print("  BỘ KIỂM THỬ TỰ ĐỘNG GIAI ĐOẠN 5 — VĂN QUÂN (10 KỊCH BẢN NGHIỆM THU)")
+    print("  BỘ KIỂM THỬ TỰ ĐỘNG GIAI ĐOẠN 5 — VĂN QUÂN (11 KỊCH BẢN NGHIỆM THU)")
     print("=" * 74)
 
     try:
-        run_test("Test 01: Chuẩn hóa shared/ & 220 tên miền an toàn (6 nhóm F2)", test_01_shared_contracts_and_220_domains)
-        run_test("Test 02: Kịch bản seed.py (Idempotent, phuhuynh_demo, 1:n:m)", test_02_seed_demo_data_idempotency)
-        run_test("Test 03: Báo cáo GET /reports/{id}/summary (Ngày, 4 Tuần, Top 10)", test_03_reports_summary_parent)
-        run_test("Test 04: Minh bạch NT5 & RBAC 3 vai trò + Chống IDOR trên Reports", test_04_reports_nt5_rbac_and_anti_idor)
-        run_test("Test 05: Xuất báo cáo tuần ra CSV chuẩn UTF-8 BOM (Excel)", test_05_reports_csv_export)
-        run_test("Test 06: Nhật ký kiểm toán GET /audit (Phân trang, lọc, diff cũ/mới)", test_06_audit_log_pagination_and_diff)
-        run_test("Test 07: Minh bạch NT5 & Chống IDOR trên GET /audit (child-view)", test_07_audit_nt5_child_view_and_anti_idor)
-        run_test("Test 08: Giao diện Web Mobile-first (/reports-view, /audit-view, CSRF)", test_08_web_views_and_csrf_compatibility)
-        run_test("Test 09: Tích hợp E2E IPC GET_NT5_SERVER_DATA <-> transparency_window", test_09_ipc_nt5_bridge_with_transparency_window)
-        run_test("Test 10: Bộ tài liệu bắt buộc PRIVACY.md, AI_USAGE.md & README.md", test_10_stage5_documentation_completeness)
+        run_test(
+            "Test 01: Chuẩn hóa shared/ & 220 tên miền an toàn (6 nhóm F2)",
+            test_01_shared_contracts_and_220_domains,
+        )
+        run_test(
+            "Test 02: Kịch bản seed.py (Idempotent, phuhuynh_demo, 1:n:m)",
+            test_02_seed_demo_data_idempotency,
+        )
+        run_test(
+            "Test 03: Báo cáo GET /reports/{id}/summary (Ngày, 4 Tuần, Top 10)",
+            test_03_reports_summary_parent,
+        )
+        run_test(
+            "Test 04: Minh bạch NT5 & RBAC 3 vai trò + Chống IDOR trên Reports",
+            test_04_reports_nt5_rbac_and_anti_idor,
+        )
+        run_test(
+            "Test 05: Xuất báo cáo tuần ra CSV chuẩn UTF-8 BOM (Excel)", test_05_reports_csv_export
+        )
+        run_test(
+            "Test 06: Nhật ký kiểm toán GET /audit (Phân trang, lọc, diff cũ/mới)",
+            test_06_audit_log_pagination_and_diff,
+        )
+        run_test(
+            "Test 07: Minh bạch NT5 & Chống IDOR trên GET /audit (child-view)",
+            test_07_audit_nt5_child_view_and_anti_idor,
+        )
+        run_test(
+            "Test 08: Giao diện Web Mobile-first (/reports-view, /audit-view, CSRF)",
+            test_08_web_views_and_csrf_compatibility,
+        )
+        run_test(
+            "Test 09: Tích hợp E2E IPC GET_NT5_SERVER_DATA <-> transparency_window",
+            test_09_ipc_nt5_bridge_with_transparency_window,
+        )
+        run_test(
+            "Test 10: Bộ tài liệu bắt buộc PRIVACY.md, AI_USAGE.md & README.md",
+            test_10_stage5_documentation_completeness,
+        )
+        run_test(
+            "Test 11: Tray nhận thêm thời gian khi còn 0 phút",
+            test_11_tray_time_added_after_zero,
+        )
     finally:
         try:
             server_engine.dispose()

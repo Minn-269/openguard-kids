@@ -6,12 +6,13 @@ MỤC TIÊU:
   2. Cơ chế khóa tạm tài khoản (Account Lockout) đúng chuẩn F5 (Trang 8 PDF):
      nếu đăng nhập sai 5 lần liên tiếp, khóa tạm tài khoản đó trong 15 phút (`locked_until`).
 """
-from collections import defaultdict
-from datetime import datetime, timedelta
+
 import math
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from collections import defaultdict
+from datetime import datetime, timedelta
+from typing import Any
 
 from fastapi import HTTPException, Request, status
 
@@ -23,7 +24,7 @@ _rate_limit_lock = threading.Lock()
 
 # Bộ nhớ theo dõi số lần đăng nhập sai liên tiếp & mốc khóa tạm theo username:
 # {username_lower: {"failed_attempts": int, "locked_until": Optional[datetime]}}
-_account_lockouts: Dict[str, Dict[str, Any]] = {}
+_account_lockouts: dict[str, dict[str, Any]] = {}
 _lockout_lock = threading.Lock()
 
 
@@ -70,15 +71,15 @@ def check_account_lockout(username: str) -> None:
         state = _account_lockouts.get(key)
         if not state:
             return
-        locked_until: Optional[datetime] = state.get("locked_until")
+        locked_until: datetime | None = state.get("locked_until")
         if locked_until is None:
             return
         if locked_until <= now:
             _account_lockouts.pop(key, None)
             return
 
-        remaining_seconds = max(1, int(math.ceil((locked_until - now).total_seconds())))
-        remaining_minutes = max(1, int(math.ceil(remaining_seconds / 60)))
+        remaining_seconds = max(1, math.ceil((locked_until - now).total_seconds()))
+        remaining_minutes = max(1, math.ceil(remaining_seconds / 60))
 
     raise HTTPException(
         status_code=status.HTTP_423_LOCKED,
@@ -94,9 +95,9 @@ def check_account_lockout(username: str) -> None:
 
 def record_failed_login(
     username: str,
-    max_attempts: Optional[int] = None,
-    lockout_minutes: Optional[int] = None,
-) -> Tuple[int, Optional[datetime]]:
+    max_attempts: int | None = None,
+    lockout_minutes: int | None = None,
+) -> tuple[int, datetime | None]:
     """
     Ghi nhận 1 lần nhập sai mật khẩu cho tài khoản `username`.
     Khi số lần sai liên tiếp đạt `max_attempts` (mặc định 5), đặt `locked_until = utcnow() + 15 phút`.
@@ -107,7 +108,9 @@ def record_failed_login(
         return 0, None
 
     limit = settings.MAX_FAILED_LOGIN_ATTEMPTS if max_attempts is None else int(max_attempts)
-    lock_mins = settings.ACCOUNT_LOCKOUT_MINUTES if lockout_minutes is None else int(lockout_minutes)
+    lock_mins = (
+        settings.ACCOUNT_LOCKOUT_MINUTES if lockout_minutes is None else int(lockout_minutes)
+    )
     now = datetime.utcnow()
 
     with _lockout_lock:
@@ -135,7 +138,7 @@ def reset_failed_logins(username: str) -> None:
         _account_lockouts.pop(key, None)
 
 
-def get_lockout_status(username: str) -> Dict[str, Any]:
+def get_lockout_status(username: str) -> dict[str, Any]:
     """Trả về trạng thái khóa tạm hiện tại của tài khoản (phục vụ kiểm thử & quản trị)."""
     key = _normalize_username(username)
     now = datetime.utcnow()
@@ -148,7 +151,7 @@ def get_lockout_status(username: str) -> Dict[str, Any]:
                 "locked_until": None,
                 "remaining_seconds": 0,
             }
-        locked_until: Optional[datetime] = state.get("locked_until")
+        locked_until: datetime | None = state.get("locked_until")
         if locked_until is not None and locked_until <= now:
             _account_lockouts.pop(key, None)
             return {
@@ -158,7 +161,7 @@ def get_lockout_status(username: str) -> Dict[str, Any]:
                 "remaining_seconds": 0,
             }
         remaining = (
-            max(1, int(math.ceil((locked_until - now).total_seconds())))
+            max(1, math.ceil((locked_until - now).total_seconds()))
             if locked_until is not None
             else 0
         )

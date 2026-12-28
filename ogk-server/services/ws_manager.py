@@ -4,10 +4,11 @@ PHỤ TRÁCH: Văn Quân - Giai đoạn 4
 MỤC TIÊU: Quản lý danh sách kết nối WebSocket đang hoạt động của các OGK-Agent
           và đẩy gói tin lệnh khẩn cấp (EmergencyCommandPayload) xuống máy trẻ (< 5s).
 """
+
 import logging
 import os
 import sys
-from typing import Any, Dict, Optional
+from typing import Any
 
 from fastapi import WebSocket
 
@@ -24,13 +25,13 @@ logger = logging.getLogger("OGKWSManager")
 class WebSocketConnectionManager:
     def __init__(self):
         # Ánh xạ từ device_id -> đối tượng WebSocket đang kết nối
-        self.active_connections: Dict[int, WebSocket] = {}
+        self.active_connections: dict[int, WebSocket] = {}
 
     async def connect(self, device_id: int, websocket: WebSocket):
         await websocket.accept()
         self.active_connections[int(device_id)] = websocket
 
-    def disconnect(self, device_id: int, websocket: Optional[WebSocket] = None):
+    def disconnect(self, device_id: int, websocket: WebSocket | None = None):
         dev_id = int(device_id)
         if websocket is not None:
             current = self.active_connections.get(dev_id)
@@ -45,7 +46,7 @@ class WebSocketConnectionManager:
         self,
         device_id: int,
         command: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
     ) -> bool:
         """
         Đẩy gói tin lệnh khẩn cấp xuống Agent qua WebSocket theo chuẩn `EmergencyCommandPayload`:
@@ -67,7 +68,9 @@ class WebSocketConnectionManager:
             await ws.send_json(payload)
             return True
         except Exception as exc:
-            logger.warning(f"[WSManager] Không gửi được lệnh '{command}' tới thiết bị #{dev_id}: {exc}")
+            logger.warning(
+                f"[WSManager] Không gửi được lệnh '{command}' tới thiết bị #{dev_id}: {exc}"
+            )
             self.disconnect(dev_id, websocket=ws)
             return False
 

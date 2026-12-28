@@ -9,7 +9,7 @@ MỤC TIÊU: Giao diện khay hệ thống (System Tray) luôn hiển thị côn
               và đẩy các cửa sổ Tkinter (`block_popup`, `request_dialog`, `transparency_window`,
               popup lời nhắn bố mẹ) về luồng chính UI an toàn.
 """
-from datetime import datetime
+
 import logging
 import os
 import queue
@@ -18,7 +18,9 @@ import sys
 import threading
 import time
 import tkinter as tk
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any
 
 # Cho phép chạy trực tiếp bằng cả `python tray_ui/main_tray.py` lẫn `python ogk-agent/tray_ui/main_tray.py`
 _TRAY_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -34,8 +36,8 @@ try:
 except Exception:
     pass
 
-from PIL import Image, ImageDraw
 import pystray
+from PIL import Image, ImageDraw
 
 from tray_ui.ipc_client import TrayIPCClient
 from tray_ui.notifications import CountdownNotifier
@@ -91,7 +93,7 @@ def create_shield_icon_image(size: int = 64) -> Image.Image:
     return img
 
 
-def format_parent_notification(item: Any) -> Tuple[str, str]:
+def format_parent_notification(item: Any) -> tuple[str, str]:
     """
     Chuẩn hóa gói thông báo từ phụ huynh (`pending_ui_notifications`) thành bộ `(title, message)`:
       - Hỗ trợ cả chuỗi `str` lẫn `dict` từ lệnh `ADD_TIME` hoặc `REQUEST_DECISION` (Duyệt / Từ chối).
@@ -123,7 +125,9 @@ def format_parent_notification(item: Any) -> Tuple[str, str]:
         base_msg = explicit_msg or "Bố/Mẹ chưa đồng ý yêu cầu vừa rồi của em."
     elif int(added_min or 0) > 0:
         title = explicit_title or "Tin vui từ Bố/Mẹ!"
-        base_msg = explicit_msg or f"Bố/Mẹ vừa thưởng thêm +{int(added_min)} phút sử dụng máy cho em!"
+        base_msg = (
+            explicit_msg or f"Bố/Mẹ vừa thưởng thêm +{int(added_min)} phút sử dụng máy cho em!"
+        )
     else:
         title = explicit_title or "Thông báo từ Bố/Mẹ"
         base_msg = explicit_msg or "Bố/Mẹ vừa cập nhật quy tắc sử dụng máy."
@@ -136,7 +140,7 @@ def format_parent_notification(item: Any) -> Tuple[str, str]:
     return title, full_msg
 
 
-def _discover_token_candidates() -> List[str]:
+def _discover_token_candidates() -> list[str]:
     """
     Tìm danh sách đường dẫn `ipc_token.txt` khả dĩ để tránh lệch thư mục làm việc
     khi người dùng khởi chạy `win_service.py` ở thư mục gốc nhưng chạy `main_tray.py` ở `ogk-agent/`.
@@ -150,7 +154,7 @@ def _discover_token_candidates() -> List[str]:
         os.path.join(_AGENT_DIR, "agent_data", "ipc_token.txt"),
         os.path.join(_ROOT_DIR, "agent_data", "ipc_token.txt"),
     ]
-    unique: List[str] = []
+    unique: list[str] = []
     for path in candidates:
         norm = os.path.normcase(os.path.abspath(path))
         if all(os.path.normcase(os.path.abspath(p)) != norm for p in unique):
@@ -168,26 +172,27 @@ class OGKTrayApp:
 
     def __init__(
         self,
-        ipc_client: Optional[TrayIPCClient] = None,
+        ipc_client: TrayIPCClient | None = None,
         poll_interval_seconds: float = 5.0,
     ):
-        self.ipc: TrayIPCClient = ipc_client if ipc_client is not None else self._create_ipc_client()
+        self.ipc: TrayIPCClient = (
+            ipc_client if ipc_client is not None else self._create_ipc_client()
+        )
         self.notifier = CountdownNotifier()
         self.poll_interval_seconds = float(poll_interval_seconds)
 
-        self.ui_queue: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        self.ui_queue: queue.Queue[Callable[[], None]] = queue.Queue()
         self._stop_event = threading.Event()
         self._status_menu_text: str = "Thời gian còn lại: -- phút"
 
         # Trạng thái chống bật lặp popup cũ và ghi nhận thay đổi chính sách trong phiên
-        self._initial_sync_done: bool = False
-        self._seen_event_keys: Set[str] = set()
-        self._last_policy_version: Optional[int] = None
-        self._last_remaining_minutes: Optional[int] = None
-        self.local_change_logs: List[Dict[str, str]] = []
+        self._seen_event_keys: set[str] = set()
+        self._last_policy_version: int | None = None
+        self._last_remaining_minutes: int | None = None
+        self.local_change_logs: list[dict[str, str]] = []
 
-        self.root: Optional[tk.Tk] = None
-        self.icon: Optional[pystray.Icon] = None
+        self.root: tk.Tk | None = None
+        self.icon: pystray.Icon | None = None
 
     def _create_ipc_client(self) -> TrayIPCClient:
         """Khởi tạo `TrayIPCClient` ưu tiên file `ipc_token.txt` mới nhất vừa được Service sinh ra."""
@@ -218,8 +223,8 @@ class OGKTrayApp:
                 break
             try:
                 task_fn()
-            except Exception as exc:
-                logger.exception(f"[OGKTrayUI] Lỗi khi mở cửa sổ giao diện: {exc}")
+            except Exception:
+                logger.exception("[OGKTrayUI] Lỗi khi mở cửa sổ giao diện")
 
         if self.root is not None and not self._stop_event.is_set():
             try:
@@ -309,7 +314,7 @@ class OGKTrayApp:
             )
         )
 
-    def _open_request_dialog(self, default_target: Optional[str] = None) -> None:
+    def _open_request_dialog(self, default_target: str | None = None) -> None:
         """Mở hộp thoại 'Xin thêm giờ / Em nghĩ trang này bị chặn nhầm' trên luồng chính Tkinter."""
         self._enqueue_ui_task(
             lambda: show_access_request_dialog(
@@ -344,7 +349,7 @@ class OGKTrayApp:
         )
 
     @staticmethod
-    def _event_unique_key(event: Dict[str, Any]) -> str:
+    def _event_unique_key(event: dict[str, Any]) -> str:
         """Tạo khóa nhận diện duy nhất cho một sự kiện chặn để không bật lặp lại cùng một popup."""
         idem_key = event.get("idempotency_key")
         if idem_key:
@@ -356,7 +361,7 @@ class OGKTrayApp:
         )
 
     @staticmethod
-    def _is_recent_event(event: Dict[str, Any], max_age_seconds: float = 8.0) -> bool:
+    def _is_recent_event(event: dict[str, Any], max_age_seconds: float = 8.0) -> bool:
         """Kiểm tra sự kiện có vừa mới xảy ra trong vài giây gần đây hay không."""
         raw_ts = event.get("occurred_at")
         if not raw_ts:
@@ -379,7 +384,7 @@ class OGKTrayApp:
             except Exception as exc:
                 logger.debug(f"[OGKTrayUI] Lỗi cập nhật menu khay hệ thống: {exc}")
 
-    def _poll_status_once(self) -> Dict[str, Any]:
+    def _poll_status_once(self) -> dict[str, Any]:
         """
         Thực hiện 1 nhịp hỏi trạng thái `GET_STATUS` qua TCP IPC (gọi mỗi 5 giây):
           1. Cập nhật dòng đồng hồ `"Thời gian còn lại: XX phút"`.
@@ -425,7 +430,7 @@ class OGKTrayApp:
         if not events and isinstance(latest, dict):
             events = [latest]
 
-        if not self._initial_sync_done:
+        if self._last_policy_version is None:
             for ev in events:
                 if not isinstance(ev, dict):
                     continue
@@ -443,7 +448,9 @@ class OGKTrayApp:
 
             ev_type = str(ev.get("event_type", "")).upper()
             if ev_type == "WEB_WARNING":
-                self._show_balloon("Lưu ý khi mở trang web", f"{ev.get('target_name')} · {ev.get('reason')}")
+                self._show_balloon(
+                    "Lưu ý khi mở trang web", f"{ev.get('target_name')} · {ev.get('reason')}"
+                )
                 continue
             if ev_type not in BLOCKABLE_POPUP_EVENT_TYPES:
                 continue
@@ -465,10 +472,8 @@ class OGKTrayApp:
 
         # 4. Hiển thị phản hồi duyệt / từ chối / thưởng giờ từ bố mẹ qua WebSocket
         raw_notifications = status.get("pending_ui_notifications") or []
-        handled_explicit_notif = False
         now_label = datetime.now().strftime("%H:%M:%S %d/%m")
         for notif_item in raw_notifications:
-            handled_explicit_notif = True
             notif_title, notif_msg = format_parent_notification(notif_item)
             self.local_change_logs.append(
                 {"time": now_label, "action": notif_title, "detail": notif_msg}
@@ -479,26 +484,33 @@ class OGKTrayApp:
             )
 
         # Dự phòng khi chính sách đổi phiên bản / cộng giờ qua Heartbeat mà không qua WebSocket
-        if self._initial_sync_done and self._last_policy_version is not None:
-            if policy_version != self._last_policy_version and not handled_explicit_notif:
-                delta_min = remaining_minutes - (self._last_remaining_minutes or remaining_minutes)
-                if delta_min > 0:
-                    msg = f"Bố/Mẹ vừa cập nhật quy tắc (v{policy_version}) — thời gian còn lại tăng thêm +{delta_min} phút!"
-                    self._show_balloon("Cập nhật từ Bố/Mẹ", msg)
-                    self._enqueue_ui_task(
-                        lambda mm=msg: self._show_parent_response_popup("Cập nhật từ Bố/Mẹ", mm)
-                    )
-                else:
-                    msg = f"Bố/Mẹ vừa cập nhật quy tắc sử dụng máy (phiên bản v{policy_version})."
-                    self._show_balloon("Quy tắc mới từ Bố/Mẹ", msg)
-                self.local_change_logs.append(
-                    {"time": now_label, "action": f"Cập nhật quy tắc v{policy_version}", "detail": msg}
+        if (
+            self._last_policy_version is not None
+            and policy_version != self._last_policy_version
+            and self._last_remaining_minutes is not None
+            and not raw_notifications
+        ):
+            delta_min = remaining_minutes - self._last_remaining_minutes
+            if delta_min > 0:
+                msg = f"Bố/Mẹ vừa cập nhật quy tắc (v{policy_version}) — thời gian còn lại tăng thêm +{delta_min} phút!"
+                self._show_balloon("Cập nhật từ Bố/Mẹ", msg)
+                self._enqueue_ui_task(
+                    lambda mm=msg: self._show_parent_response_popup("Cập nhật từ Bố/Mẹ", mm)
                 )
+            else:
+                msg = f"Bố/Mẹ vừa cập nhật quy tắc sử dụng máy (phiên bản v{policy_version})."
+                self._show_balloon("Quy tắc mới từ Bố/Mẹ", msg)
+            self.local_change_logs.append(
+                {
+                    "time": now_label,
+                    "action": f"Cập nhật quy tắc v{policy_version}",
+                    "detail": msg,
+                }
+            )
 
         if len(self.local_change_logs) > 30:
             self.local_change_logs = self.local_change_logs[-30:]
 
-        self._initial_sync_done = True
         self._last_policy_version = policy_version
         self._last_remaining_minutes = remaining_minutes
         return status
@@ -543,7 +555,9 @@ class OGKTrayApp:
           2. Chạy `pystray.Icon` ở chế độ `run_detached` (luôn hiển thị khiên xanh dương).
           3. Bật luồng polling IPC mỗi 5 giây và chạy `self.root.mainloop()`.
         """
-        logger.info("[OGK-TrayUI] Đang khởi động biểu tượng minh bạch OpenGuard Kids trên System Tray...")
+        logger.info(
+            "[OGK-TrayUI] Đang khởi động biểu tượng minh bạch OpenGuard Kids trên System Tray..."
+        )
         self._stop_event.clear()
 
         self.root = tk.Tk()

@@ -4,29 +4,29 @@ PHỤ TRÁCH: Văn Quân - Giai đoạn 4
 MỤC TIÊU: Kiểm tra phiên đăng nhập Cookie `access_token`, truy vấn danh sách thiết bị kèm trạng thái
           Online/Offline thời gian thực từ `ws_manager` và render giao diện Mobile-first cho Phụ huynh.
 """
+
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
-from sqlalchemy.orm import Session
+from typing import Any
 
 from core.database import get_db
 from core.security import decode_parent_jwt
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
 from models.access_request import AccessRequest
 from models.device import Device
 from models.parent import Parent
 from models.policy import Policy
 from services.ws_manager import ws_manager
+from sqlalchemy.orm import Session
 
 router = APIRouter()
-templates = Jinja2Templates(directory="web/templates")
+templates = Jinja2Templates(directory=Path(__file__).resolve().parent / "templates")
 
 
-def _get_logged_in_parent(request: Request, db: Session) -> Optional[Parent]:
+def _get_logged_in_parent(request: Request, db: Session) -> Parent | None:
     """Trích xuất và xác thực phiên đăng nhập phụ huynh từ Cookie `access_token` (hoặc Header Bearer)."""
     raw_token = request.cookies.get("access_token")
     if not raw_token:
@@ -50,16 +50,11 @@ def _get_logged_in_parent(request: Request, db: Session) -> Optional[Parent]:
     return db.get(Parent, parent_id)
 
 
-def _build_device_cards(db: Session, parent_id: int) -> List[Dict[str, Any]]:
+def _build_device_cards(db: Session, parent_id: int) -> list[dict[str, Any]]:
     """Tổng hợp danh sách thiết bị của phụ huynh kèm hạn mức hôm nay và trạng thái Online WebSocket."""
-    devices = (
-        db.query(Device)
-        .filter(Device.parent_id == parent_id)
-        .order_by(Device.id.asc())
-        .all()
-    )
+    devices = db.query(Device).filter(Device.parent_id == parent_id).order_by(Device.id.asc()).all()
     is_weekend = datetime.now().weekday() >= 5
-    cards: List[Dict[str, Any]] = []
+    cards: list[dict[str, Any]] = []
 
     for dev in devices:
         policy = db.query(Policy).filter(Policy.device_id == dev.id).first()
@@ -80,7 +75,7 @@ def _build_device_cards(db: Session, parent_id: int) -> List[Dict[str, Any]]:
         used_minutes = max(0, int(dev.used_minutes_today or 0))
         remaining_minutes = max(0, total_quota - used_minutes)
         usage_percent = (
-            min(100, int(round((used_minutes * 100.0) / total_quota)))
+            min(100, round((used_minutes * 100.0) / total_quota))
             if total_quota > 0
             else (100 if used_minutes > 0 else 0)
         )
@@ -151,12 +146,7 @@ def policy_editor_page(request: Request, db: Session = Depends(get_db)):
     if parent is None:
         return RedirectResponse(url="/login", status_code=302)
 
-    devices = (
-        db.query(Device)
-        .filter(Device.parent_id == parent.id)
-        .order_by(Device.id.asc())
-        .all()
-    )
+    devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
     # Dùng cùng danh mục với quy tắc mặc định khi ghép nối máy của con.
     catalog = Path(__file__).resolve().parents[2] / "shared" / "domain_categories_200.json"
     try:
@@ -176,12 +166,7 @@ def requests_page(request: Request, db: Session = Depends(get_db)):
     if parent is None:
         return RedirectResponse(url="/login", status_code=302)
 
-    devices = (
-        db.query(Device)
-        .filter(Device.parent_id == parent.id)
-        .order_by(Device.id.asc())
-        .all()
-    )
+    devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
     return templates.TemplateResponse(
         request=request,
         name="requests.html",
@@ -195,12 +180,7 @@ def reports_page(request: Request, db: Session = Depends(get_db)):
     if parent is None:
         return RedirectResponse(url="/login", status_code=302)
 
-    devices = (
-        db.query(Device)
-        .filter(Device.parent_id == parent.id)
-        .order_by(Device.id.asc())
-        .all()
-    )
+    devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
     return templates.TemplateResponse(
         request=request,
         name="reports.html",
@@ -214,14 +194,15 @@ def audit_page(request: Request, db: Session = Depends(get_db)):
     if parent is None:
         return RedirectResponse(url="/login", status_code=302)
 
-    devices = (
-        db.query(Device)
-        .filter(Device.parent_id == parent.id)
-        .order_by(Device.id.asc())
-        .all()
-    )
+    devices = db.query(Device).filter(Device.parent_id == parent.id).order_by(Device.id.asc()).all()
     return templates.TemplateResponse(
         request=request,
         name="audit_log.html",
         context={"parent": parent, "devices": devices},
     )
+
+
+@router.get("/child-demo", response_class=HTMLResponse)
+def child_demo_page(request: Request):
+    """Trang giả lập máy tính của trẻ trên trình duyệt để test hai chiều trực tiếp với Dashboard."""
+    return templates.TemplateResponse(request=request, name="child_demo.html", context={})

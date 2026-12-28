@@ -9,10 +9,11 @@ Cách chạy:
     cd ogk-server
     python seed.py
 """
-from datetime import datetime, timedelta
+
 import json
 import os
 import sys
+from datetime import datetime, timedelta
 
 # Cho phép chạy trực tiếp từ cả thư mục gốc lẫn thư mục `ogk-server/`
 _SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -31,15 +32,15 @@ except Exception:
 if __name__ == "__main__":
     os.chdir(_SERVER_DIR)
 
+
 from core.database import SessionLocal, init_db  # noqa: E402
+from core.security import generate_enrollment_code, hash_password  # noqa: E402
 from models.access_request import AccessRequest  # noqa: E402
 from models.device import Device  # noqa: E402
 from models.event import Event  # noqa: E402
 from models.parent import Parent  # noqa: E402
 from models.policy import Policy  # noqa: E402
-from core.security import hash_password  # noqa: E402
 from services.audit_service import record_audit_log  # noqa: E402
-import secrets  # noqa: E402
 
 DEMO_USERNAME = "phuhuynh_demo"
 DEMO_PASSWORD = "MatKhauAnToan123!"
@@ -157,7 +158,9 @@ def seed_demo_data() -> dict:
 
             seeded_events = []
             for day_back in range(13, -1, -1):
-                day_dt = (now_utc - timedelta(days=day_back)).replace(hour=16, minute=0, second=0, microsecond=0)
+                day_dt = (now_utc - timedelta(days=day_back)).replace(
+                    hour=16, minute=0, second=0, microsecond=0
+                )
                 # Sự kiện sử dụng ứng dụng hợp lệ
                 for idx, (app_name, base_sec) in enumerate(edu_apps):
                     if (day_back + idx) % 2 == 0 or day_back == 0:
@@ -256,7 +259,9 @@ def seed_demo_data() -> dict:
                 device_id=dev_minh.id,
                 ip_address="127.0.0.1",
                 old_value=json.dumps({"is_enrolled": False}, ensure_ascii=False),
-                new_value=json.dumps({"is_enrolled": True, "device_name": dev_minh.device_name}, ensure_ascii=False),
+                new_value=json.dumps(
+                    {"is_enrolled": True, "device_name": dev_minh.device_name}, ensure_ascii=False
+                ),
             )
             record_audit_log(
                 db=db,
@@ -265,8 +270,13 @@ def seed_demo_data() -> dict:
                 details=f"Thiết lập chính sách độ tuổi 6–11 cho thiết bị #{dev_minh.id} ('Bé Minh')",
                 device_id=dev_minh.id,
                 ip_address="127.0.0.1",
-                old_value=json.dumps({"version": 1, "weekday_quota_minutes": 120}, ensure_ascii=False),
-                new_value=json.dumps({"version": 2, "weekday_quota_minutes": 90, "safe_search_enabled": True}, ensure_ascii=False),
+                old_value=json.dumps(
+                    {"version": 1, "weekday_quota_minutes": 120}, ensure_ascii=False
+                ),
+                new_value=json.dumps(
+                    {"version": 2, "weekday_quota_minutes": 90, "safe_search_enabled": True},
+                    ensure_ascii=False,
+                ),
             )
             record_audit_log(
                 db=db,
@@ -286,7 +296,9 @@ def seed_demo_data() -> dict:
                 device_id=dev_minh.id,
                 ip_address="127.0.0.1",
                 old_value=json.dumps({"status": "PENDING"}, ensure_ascii=False),
-                new_value=json.dumps({"status": "APPROVED", "added_minutes": 15}, ensure_ascii=False),
+                new_value=json.dumps(
+                    {"status": "APPROVED", "added_minutes": 15}, ensure_ascii=False
+                ),
             )
 
         # Kiểm tra thiết bị mẫu số 2 (Bé An — minh họa 1 phụ huynh : n trẻ : m thiết bị, sẵn mã ghép đôi 10 phút)
@@ -297,9 +309,7 @@ def seed_demo_data() -> dict:
         )
         enroll_code_an = None
         if dev_an is None:
-            enroll_code_an = "".join(
-                secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8)
-            )
+            enroll_code_an = generate_enrollment_code()
             dev_an = Device(
                 parent_id=parent.id,
                 child_id=2,
@@ -345,8 +355,12 @@ if __name__ == "__main__":
     print("==================================================================")
     print(f"  • Tài khoản Phụ huynh Demo : {info['username']}")
     print(f"  • Mật khẩu                 : {info['password']}")
-    print(f"  • Thiết bị #1 (đã ghép nối): ID = {info['enrolled_device_id']} (Bé Minh — có sẵn 14 ngày biểu đồ)")
+    print(
+        f"  • Thiết bị #1 (đã ghép nối): ID = {info['enrolled_device_id']} (Bé Minh — có sẵn 14 ngày biểu đồ)"
+    )
     if info["pending_enrollment_code"]:
-        print(f"  • Thiết bị #2 (chờ ghép)   : ID = {info['pending_device_id']} | Mã 8 ký tự (10p): {info['pending_enrollment_code']}")
+        print(
+            f"  • Thiết bị #2 (chờ ghép)   : ID = {info['pending_device_id']} | Mã 8 ký tự (10p): {info['pending_enrollment_code']}"
+        )
     print("  • Truy cập Web Dashboard   : https://127.0.0.1:8443/login")
     print("==================================================================")

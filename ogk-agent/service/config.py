@@ -2,6 +2,7 @@
 FILE: ogk-agent/service/config.py
 Cấu hình đường dẫn và tham số hoạt động của OGK-Agent Service trên máy trẻ.
 """
+
 import os
 
 DATA_DIR = os.getenv("OGK_AGENT_DATA_DIR", "./agent_data")

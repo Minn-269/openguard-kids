@@ -5,7 +5,7 @@ MỤC TIÊU: Máy chủ giao tiếp nội bộ (IPC) giữa Windows Service (quy
           qua cổng TCP `127.0.0.1:49152` có xác thực bằng `Local Token` và theo dõi nhịp tim
           của Tray UI để đáp ứng yêu cầu Chống lạm dụng (Anti-stalkerware - F5).
 """
-from datetime import datetime
+
 import hmac
 import json
 import logging
@@ -15,7 +15,8 @@ import socket
 import sys
 import threading
 import time
-from typing import Any, Dict, Optional
+from datetime import datetime
+from typing import Any
 
 _AGENT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _ROOT_DIR = os.path.dirname(_AGENT_DIR)
@@ -69,12 +70,12 @@ class LocalIPCServer:
             require_tray_ui or os.getenv("OGK_STRICT_TRAY_HEARTBEAT") == "1"
         )
 
-        self.last_tray_ping: Optional[float] = None
+        self.last_tray_ping: float | None = None
         self._started_at: float = time.monotonic()
         self._running: bool = False
-        self._server_sock: Optional[socket.socket] = None
+        self._server_sock: socket.socket | None = None
         self.policy_change_history: list = []
-        self._last_policy_snapshot: Optional[tuple] = None
+        self._last_policy_snapshot: tuple | None = None
         self.local_token: str = self._init_local_token()
 
     def _init_local_token(self) -> str:
@@ -86,7 +87,7 @@ class LocalIPCServer:
             f.write(token)
         return token
 
-    def is_tray_ui_alive(self, timeout_seconds: Optional[float] = None) -> bool:
+    def is_tray_ui_alive(self, timeout_seconds: float | None = None) -> bool:
         """
         Kiểm tra Tray UI còn đang hiển thị và gửi nhịp tim đều đặn hay không (F5 - Chống lạm dụng):
           - Nếu Tray UI từng kết nối (`last_tray_ping` khác None): trả về False nếu quá `timeout_seconds`
@@ -135,15 +136,13 @@ class LocalIPCServer:
             else:
                 action = "Thông báo từ bố mẹ"
                 detail = str(item)
-            self.policy_change_history.append(
-                {"time": now_str, "action": action, "detail": detail}
-            )
+            self.policy_change_history.append({"time": now_str, "action": action, "detail": detail})
 
         if len(self.policy_change_history) > 30:
             self.policy_change_history = self.policy_change_history[-30:]
         return drained
 
-    def _record_policy_snapshot_if_changed(self, policy: Dict[str, Any]) -> None:
+    def _record_policy_snapshot_if_changed(self, policy: dict[str, Any]) -> None:
         """Ghi nhận nhật ký minh bạch hai chiều (NT5) mỗi khi phiên bản hoặc phút thưởng thay đổi."""
         snapshot = (
             int(policy.get("version", 1)),
@@ -167,13 +166,11 @@ class LocalIPCServer:
             else:
                 action = f"Cập nhật quy tắc v{old_ver} -> v{new_ver}"
             detail = f"Hạn mức {wd_q}p/{we_q}p, tổng thưởng hôm nay: +{new_bonus}p."
-            self.policy_change_history.append(
-                {"time": now_str, "action": action, "detail": detail}
-            )
+            self.policy_change_history.append({"time": now_str, "action": action, "detail": detail})
             if len(self.policy_change_history) > 30:
                 self.policy_change_history = self.policy_change_history[-30:]
 
-    def _handle_get_status(self) -> Dict[str, Any]:
+    def _handle_get_status(self) -> dict[str, Any]:
         """Xử lý action `GET_STATUS`: trả về số phút còn lại, cảnh báo mốc 10/5/1p, ân hạn và sự kiện chặn."""
         enforcer = self.policy_enforcer
         if enforcer is None:
@@ -225,7 +222,7 @@ class LocalIPCServer:
             "enforcement_paused": bool(getattr(enforcer, "enforcement_paused", False)),
         }
 
-    def _handle_get_transparency_info(self) -> Dict[str, Any]:
+    def _handle_get_transparency_info(self) -> dict[str, Any]:
         """Xử lý action `GET_TRANSPARENCY_INFO`: cung cấp thông tin minh bạch cho Màn hình trẻ em."""
         enforcer = self.policy_enforcer
         policy = dict(getattr(enforcer, "current_policy", None) or {}) if enforcer else {}
@@ -290,7 +287,7 @@ class LocalIPCServer:
             ),
         }
 
-    def _handle_submit_access_request(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _handle_submit_access_request(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Xử lý action `SUBMIT_ACCESS_REQUEST`: chuyển yêu cầu xin thêm giờ/mở khóa lên OGK-Server."""
         if not isinstance(payload, dict):
             return {"ok": False, "error": "Payload yêu cầu không hợp lệ."}
@@ -377,7 +374,7 @@ class LocalIPCServer:
                 "error": f"Không thể kết nối máy chủ phụ huynh lúc này: {exc}",
             }
 
-    def _handle_get_nt5_server_data(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _handle_get_nt5_server_data(self, payload: dict[str, Any]) -> dict[str, Any]:
         """
         Xử lý action `GET_NT5_SERVER_DATA` (Nguyên tắc NT5 - Minh bạch hai chiều):
         Windows Service (quyền SYSTEM, đang giữ `agent_token`) gọi thay cho Tray UI (Standard User)
@@ -423,7 +420,7 @@ class LocalIPCServer:
             "X-Agent-Token": agent_token,
         }
 
-        report_summary: Optional[Dict[str, Any]] = None
+        report_summary: dict[str, Any] | None = None
         audit_logs: list = []
         errors: list = []
         reached_server = False
@@ -462,7 +459,9 @@ class LocalIPCServer:
                     if r_aud.status_code == 200:
                         reached_server = True
                         parsed_aud = r_aud.json()
-                        if isinstance(parsed_aud, dict) and isinstance(parsed_aud.get("items"), list):
+                        if isinstance(parsed_aud, dict) and isinstance(
+                            parsed_aud.get("items"), list
+                        ):
                             audit_logs = parsed_aud["items"]
                         elif isinstance(parsed_aud, list):
                             audit_logs = parsed_aud
@@ -533,7 +532,7 @@ class LocalIPCServer:
             while len(buffer) < _MAX_IPC_MESSAGE_BYTES:
                 try:
                     chunk = conn.recv(4096)
-                except socket.timeout:
+                except TimeoutError:
                     break
                 if not chunk:
                     break
@@ -575,7 +574,7 @@ class LocalIPCServer:
             while self._running:
                 try:
                     conn, addr = server_sock.accept()
-                except socket.timeout:
+                except TimeoutError:
                     continue
                 except OSError:
                     if not self._running:

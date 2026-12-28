@@ -5,11 +5,11 @@ MỤC TIÊU: Phát thông báo nhắc nhở trước khi hết giờ theo các m
           và mốc 0 phút (bắt đầu 60 giây ân hạn) theo yêu cầu F1 (trang 6 PDF)
           để trẻ chủ động lưu bài tập (Ctrl + S) trước khi màn hình khóa.
 """
+
+from collections.abc import Callable, Iterable
 from datetime import datetime
-from typing import Callable, Iterable, List, Optional, Set
 
-
-DEFAULT_MILESTONES_MINUTES: List[int] = [10, 5, 1]
+DEFAULT_MILESTONES_MINUTES: list[int] = [10, 5, 1]
 DEFAULT_GRACE_SECONDS: int = 60
 
 
@@ -22,13 +22,13 @@ class CountdownNotifier:
         hoặc khi bước sang ngày mới (00:00).
     """
 
-    def __init__(self, milestones: Optional[Iterable[int]] = None):
+    def __init__(self, milestones: Iterable[int] | None = None):
         raw_milestones = DEFAULT_MILESTONES_MINUTES if milestones is None else milestones
-        self.milestones: List[int] = sorted(
+        self.milestones: list[int] = sorted(
             {int(m) for m in raw_milestones if int(m) > 0},
             reverse=True,
         )
-        self.notified_milestones: Set[int] = set()
+        self.notified_milestones: set[int] = set()
         self._current_date: str = datetime.now().strftime("%Y-%m-%d")
 
     def reset(self) -> None:
@@ -39,7 +39,7 @@ class CountdownNotifier:
     def check_and_notify(
         self,
         remaining_minutes: int,
-        show_balloon_fn: Optional[Callable[[str, str], None]],
+        show_balloon_fn: Callable[[str, str], None] | None,
         in_grace_period: bool = False,
         grace_seconds_remaining: int = DEFAULT_GRACE_SECONDS,
     ) -> bool:
@@ -59,14 +59,16 @@ class CountdownNotifier:
         # Nếu phụ huynh vừa cộng thêm giờ làm số phút còn lại tăng vượt qua các mốc cũ,
         # gỡ đánh dấu các mốc nhỏ hơn `remaining` để trẻ sẽ được nhắc lại khi giờ giảm xuống.
         if remaining > 0 and not in_grace_period:
-            self.notified_milestones = {
-                m for m in self.notified_milestones if m >= remaining
-            }
+            self.notified_milestones = {m for m in self.notified_milestones if m >= remaining}
 
         # Trường hợp 1: Chạm mốc 0 phút (hoặc đang trong 60 giây ân hạn trước khi khóa màn hình)
         if remaining <= 0 or in_grace_period:
             if 0 not in self.notified_milestones:
-                grace_secs = int(grace_seconds_remaining) if int(grace_seconds_remaining) > 0 else DEFAULT_GRACE_SECONDS
+                grace_secs = (
+                    int(grace_seconds_remaining)
+                    if int(grace_seconds_remaining) > 0
+                    else DEFAULT_GRACE_SECONDS
+                )
                 self.notified_milestones.update(self.milestones)
                 self.notified_milestones.add(0)
                 show_balloon_fn(

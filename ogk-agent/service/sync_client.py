@@ -5,10 +5,10 @@ MỤC TIÊU: Đảm nhiệm 2 kênh truyền thông mạng giữa OGK-Agent và 
           1. Kênh Heartbeat định kỳ mỗi 60 giây (HTTPS POST) kèm đồng bộ bù khi mất mạng.
           2. Kênh WebSocket thời gian thực (< 2 giây) nhận lệnh khẩn cấp từ phụ huynh.
 """
+
 import asyncio
 import base64
 import ctypes
-from datetime import datetime, timedelta, timezone
 import hashlib
 import inspect
 import json
@@ -20,8 +20,9 @@ import socket
 import ssl
 import sys
 import time
-from typing import Any, Dict, List, Optional
 import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 import websockets
@@ -76,6 +77,7 @@ def compute_device_fingerprint() -> str:
 
 def _dpapi_protect(raw_bytes: bytes) -> bytes:
     """Bảo vệ khóa AES bằng Windows DPAPI (`CryptProtectData` ở phạm vi LocalMachine)."""
+
     class DATA_BLOB(ctypes.Structure):
         _fields_ = [
             ("cbData", ctypes.c_uint32),
@@ -107,6 +109,7 @@ def _dpapi_protect(raw_bytes: bytes) -> bytes:
 
 def _dpapi_unprotect(protected_bytes: bytes) -> bytes:
     """Giải mã khóa AES đã bảo vệ bằng Windows DPAPI (`CryptUnprotectData`)."""
+
     class DATA_BLOB(ctypes.Structure):
         _fields_ = [
             ("cbData", ctypes.c_uint32),
@@ -135,7 +138,7 @@ def _dpapi_unprotect(protected_bytes: bytes) -> bytes:
         kernel32.LocalFree(out_blob.pbData)
 
 
-def _get_or_create_aes_key(key_dir: Optional[str] = None) -> bytes:
+def _get_or_create_aes_key(key_dir: str | None = None) -> bytes:
     """
     Lấy khóa 256-bit cho AES-GCM theo chuẩn F5 (Trang 9 PDF) — KHÔNG hardcode khóa trong mã nguồn:
       1. Ưu tiên đọc từ biến môi trường `OGK_CONFIG_SECRET_KEY`.
@@ -178,7 +181,7 @@ def _get_or_create_aes_key(key_dir: Optional[str] = None) -> bytes:
     return raw_key
 
 
-def encrypt_sensitive_value(plaintext: str, key_dir: Optional[str] = None) -> str:
+def encrypt_sensitive_value(plaintext: str, key_dir: str | None = None) -> str:
     """Mã hóa chuỗi bí mật (Access/Refresh Token) bằng AES-256-GCM (F5 Trang 9 PDF)."""
     if not plaintext:
         return ""
@@ -196,7 +199,7 @@ def encrypt_sensitive_value(plaintext: str, key_dir: Optional[str] = None) -> st
     return f"{ENC_PREFIX}{b64_nonce}:{b64_ct}"
 
 
-def decrypt_sensitive_value(value: str, key_dir: Optional[str] = None) -> str:
+def decrypt_sensitive_value(value: str, key_dir: str | None = None) -> str:
     """Giải mã chuỗi `enc:aes256gcm:...`; nếu là chuỗi rõ (tương thích test cũ) thì trả nguyên vẹn."""
     if not value or not isinstance(value, str):
         return ""
@@ -205,7 +208,7 @@ def decrypt_sensitive_value(value: str, key_dir: Optional[str] = None) -> str:
     if not HAS_AESGCM:
         raise RuntimeError("Thiếu thư viện `cryptography` để giải mã AES-GCM.")
 
-    rest = value[len(ENC_PREFIX):]
+    rest = value[len(ENC_PREFIX) :]
     b64_nonce, b64_ct = rest.split(":", 1)
     nonce = base64.urlsafe_b64decode(b64_nonce.encode("ascii"))
     ct = base64.urlsafe_b64decode(b64_ct.encode("ascii"))
@@ -215,7 +218,7 @@ def decrypt_sensitive_value(value: str, key_dir: Optional[str] = None) -> str:
     return plain.decode("utf-8")
 
 
-def _parse_utc_naive(iso_str: Optional[str]) -> Optional[datetime]:
+def _parse_utc_naive(iso_str: str | None) -> datetime | None:
     """Chuyển chuỗi ISO 8601 sang `datetime` UTC không gắn tzinfo để so sánh nhất quán."""
     if not iso_str or not isinstance(iso_str, str):
         return None
@@ -237,10 +240,10 @@ class AgentSyncClient:
         ca_cert_path: str,
         local_cache,
         policy_enforcer,
-        refresh_token: Optional[str] = None,
-        access_token_expires_at: Optional[str] = None,
-        device_fingerprint: Optional[str] = None,
-        config_path: Optional[str] = None,
+        refresh_token: str | None = None,
+        access_token_expires_at: str | None = None,
+        device_fingerprint: str | None = None,
+        config_path: str | None = None,
     ):
         self.server_url = server_url.rstrip("/")
         self.device_id = int(device_id)
@@ -267,31 +270,31 @@ class AgentSyncClient:
 
         disk_cfg = self._read_matching_disk_config()
         raw_refresh = refresh_token if refresh_token is not None else disk_cfg.get("refresh_token")
-        self.refresh_token: Optional[str] = (
-            decrypt_sensitive_value(str(raw_refresh), key_dir=self._key_dir) if raw_refresh else None
+        self.refresh_token: str | None = (
+            decrypt_sensitive_value(str(raw_refresh), key_dir=self._key_dir)
+            if raw_refresh
+            else None
         )
         raw_exp = (
             access_token_expires_at
             if access_token_expires_at is not None
             else disk_cfg.get("access_token_expires_at")
         )
-        self.access_token_expires_at: Optional[datetime] = _parse_utc_naive(raw_exp)
+        self.access_token_expires_at: datetime | None = _parse_utc_naive(raw_exp)
         self.device_fingerprint: str = (
-            device_fingerprint
-            or disk_cfg.get("device_fingerprint")
-            or compute_device_fingerprint()
+            device_fingerprint or disk_cfg.get("device_fingerprint") or compute_device_fingerprint()
         )
 
-        self.last_server_sync_at: Optional[datetime] = None
+        self.last_server_sync_at: datetime | None = None
         self.last_clock_skew_seconds: float = 0.0
-        self._last_clock_tamper_reported_mono: Optional[float] = None
+        self._last_clock_tamper_reported_mono: float | None = None
         self._last_usage_sample_mono: float = time.monotonic()
 
         self._ws_stop_requested: bool = False
         self._active_ws: Any = None
-        self._ws_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._ws_loop: asyncio.AbstractEventLoop | None = None
 
-    def _read_matching_disk_config(self) -> Dict[str, Any]:
+    def _read_matching_disk_config(self) -> dict[str, Any]:
         """Đọc thêm `refresh_token`, `access_token_expires_at` từ `agent_config.json` nếu khớp `device_id`."""
         if not self.config_path or not os.path.exists(self.config_path):
             return {}
@@ -315,20 +318,28 @@ class AgentSyncClient:
                 return
             data["agent_token"] = encrypt_sensitive_value(self.agent_token, key_dir=self._key_dir)
             if self.refresh_token:
-                data["refresh_token"] = encrypt_sensitive_value(self.refresh_token, key_dir=self._key_dir)
+                data["refresh_token"] = encrypt_sensitive_value(
+                    self.refresh_token, key_dir=self._key_dir
+                )
             if self.access_token_expires_at is not None:
                 data["access_token_expires_at"] = self.access_token_expires_at.isoformat()
             with open(self.config_path, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
         except Exception as exc:
-            logger.debug(f"[SyncClient] Không thể cập nhật lại file cấu hình sau khi refresh token: {exc}")
+            logger.debug(
+                f"[SyncClient] Không thể cập nhật lại file cấu hình sau khi refresh token: {exc}"
+            )
 
     def refresh_access_token(self) -> bool:
         """Gọi `POST /enroll/refresh` để lấy Access Token 15 phút mới bằng Refresh Token (F5)."""
         if not self.refresh_token:
             return False
 
-        verify_ssl: Any = self.ca_cert_path if (self.ca_cert_path and os.path.exists(self.ca_cert_path)) else False
+        verify_ssl: Any = (
+            self.ca_cert_path
+            if (self.ca_cert_path and os.path.exists(self.ca_cert_path))
+            else False
+        )
         url = f"{self.server_url}/enroll/refresh"
         body = {
             "device_id": int(self.device_id),
@@ -363,7 +374,9 @@ class AgentSyncClient:
             exp_dt = datetime.utcnow() + timedelta(seconds=int(data.get("expires_in", 900)))
         self.access_token_expires_at = exp_dt
         self._persist_refreshed_tokens()
-        logger.info(f"[SyncClient] Đã làm mới Access Token 15 phút thành công cho thiết bị #{self.device_id}.")
+        logger.info(
+            f"[SyncClient] Đã làm mới Access Token 15 phút thành công cho thiết bị #{self.device_id}."
+        )
         return True
 
     def _ensure_valid_access_token(self):
@@ -374,7 +387,7 @@ class AgentSyncClient:
         if remaining_sec <= TOKEN_REFRESH_MARGIN_SECONDS:
             self.refresh_access_token()
 
-    def _check_server_clock_skew(self, server_time_str: Optional[str]):
+    def _check_server_clock_skew(self, server_time_str: str | None):
         """
         Đối chiếu `server_time` (UTC) với đồng hồ hệ thống máy trẻ mỗi nhịp Heartbeat (M6 Trang 10 PDF):
         Nếu lệch quá 120 giây (VD: trẻ chỉnh lùi giờ trong BIOS trước khi bật máy), ghi sự kiện `CLOCK_TAMPERED`.
@@ -399,7 +412,7 @@ class AgentSyncClient:
         self._last_clock_tamper_reported_mono = now_mono
 
         reason = (
-            f"Đồng hồ máy trẻ lệch {int(round(skew_sec))} giây so với giờ chuẩn máy chủ "
+            f"Đồng hồ máy trẻ lệch {round(skew_sec)} giây so với giờ chuẩn máy chủ "
             f"(ngưỡng cảnh báo {int(CLOCK_SKEW_THRESHOLD_SECONDS)} giây - M6)"
         )
         logger.warning(f"[SECURITY][M6] {reason}")
@@ -425,7 +438,7 @@ class AgentSyncClient:
                 }
             )
 
-    def _build_event_item(self, row: Dict[str, Any]) -> Dict[str, Any]:
+    def _build_event_item(self, row: dict[str, Any]) -> dict[str, Any]:
         """Chuẩn hóa 1 bản ghi sự kiện từ `local_cache` thành gói tin gửi lên Server."""
         raw_key = row.get("idempotency_key")
         if isinstance(raw_key, str) and raw_key.strip():
@@ -463,12 +476,14 @@ class AgentSyncClient:
         """
         self._ensure_valid_access_token()
 
-        pending_rows: List[Dict[str, Any]] = []
+        pending_rows: list[dict[str, Any]] = []
         if self.local_cache is not None and hasattr(self.local_cache, "pop_pending_events"):
             pending_rows = self.local_cache.pop_pending_events(limit=50)
 
-        sent_ids: List[int] = [
-            int(row["id"]) for row in pending_rows if isinstance(row, dict) and row.get("id") is not None
+        sent_ids: list[int] = [
+            int(row["id"])
+            for row in pending_rows
+            if isinstance(row, dict) and row.get("id") is not None
         ]
         events_batch = [
             self._build_event_item(row) for row in pending_rows if isinstance(row, dict)
@@ -481,9 +496,11 @@ class AgentSyncClient:
         used_seconds = getattr(counter, "used_seconds_today", 0) if counter is not None else 0
         used_minutes_today = max(0, int(used_seconds // 60))
 
-        active_app: Optional[str] = None
+        active_app: str | None = None
         app_controller = getattr(self.policy_enforcer, "app_controller", None)
-        if app_controller is not None and callable(getattr(app_controller, "get_active_foreground_app", None)):
+        if app_controller is not None and callable(
+            getattr(app_controller, "get_active_foreground_app", None)
+        ):
             try:
                 active_app = app_controller.get_active_foreground_app()
             except Exception:
@@ -491,7 +508,7 @@ class AgentSyncClient:
 
         # Ghi nhận thời lượng ứng dụng hợp lệ đang mở (`HEARTBEAT_USAGE`) phục vụ biểu đồ Top 10 ứng dụng (F3)
         now_mono = time.monotonic()
-        elapsed_sample = max(1, min(120, int(round(now_mono - self._last_usage_sample_mono))))
+        elapsed_sample = max(1, min(120, round(now_mono - self._last_usage_sample_mono)))
         self._last_usage_sample_mono = now_mono
         session_active = True
         if counter is not None and callable(getattr(counter, "is_user_session_active", None)):
@@ -526,7 +543,11 @@ class AgentSyncClient:
                 for key, names in feeds.domains.copy().items()
             }
 
-        verify_ssl: Any = self.ca_cert_path if (self.ca_cert_path and os.path.exists(self.ca_cert_path)) else False
+        verify_ssl: Any = (
+            self.ca_cert_path
+            if (self.ca_cert_path and os.path.exists(self.ca_cert_path))
+            else False
+        )
         if verify_ssl is False and self.server_url.startswith("https://"):
             logger.warning(
                 f"[SyncClient] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt verify SSL."
@@ -541,7 +562,11 @@ class AgentSyncClient:
                 }
                 response = client.post(url, json=payload, headers=headers)
                 # Nếu Access Token hết hạn 15 phút -> tự động gọi /enroll/refresh và gửi lại ngay 1 lần
-                if response.status_code == 401 and self.refresh_token and self.refresh_access_token():
+                if (
+                    response.status_code == 401
+                    and self.refresh_token
+                    and self.refresh_access_token()
+                ):
                     headers["X-Agent-Token"] = str(self.agent_token)
                     response = client.post(url, json=payload, headers=headers)
         except httpx.RequestError as exc:
@@ -558,12 +583,18 @@ class AgentSyncClient:
             return False
 
         # HTTP 200 OK -> xóa các sự kiện đã đồng bộ thành công khỏi hàng đợi cục bộ
-        if sent_ids and self.local_cache is not None and hasattr(self.local_cache, "delete_events_by_ids"):
+        if (
+            sent_ids
+            and self.local_cache is not None
+            and hasattr(self.local_cache, "delete_events_by_ids")
+        ):
             self.local_cache.delete_events_by_ids(sent_ids)
 
         # Lưu mốc đồng bộ thành công cuối cùng (phục vụ kiểm tra hết hạn chính sách sau N=7 ngày)
         self.last_server_sync_at = datetime.now()
-        if self.policy_enforcer is not None and callable(getattr(self.policy_enforcer, "mark_server_synced", None)):
+        if self.policy_enforcer is not None and callable(
+            getattr(self.policy_enforcer, "mark_server_synced", None)
+        ):
             self.policy_enforcer.mark_server_synced(self.last_server_sync_at)
 
         try:
@@ -577,7 +608,9 @@ class AgentSyncClient:
 
         if resp_data.get("policy_updated") and resp_data.get("latest_policy"):
             latest_policy = resp_data["latest_policy"]
-            if self.policy_enforcer is not None and callable(getattr(self.policy_enforcer, "reload_policy", None)):
+            if self.policy_enforcer is not None and callable(
+                getattr(self.policy_enforcer, "reload_policy", None)
+            ):
                 reloaded = self.policy_enforcer.reload_policy(latest_policy)
                 if reloaded:
                     logger.info(
@@ -592,13 +625,17 @@ class AgentSyncClient:
 
         return True
 
-    def submit_access_request(self, request_payload: Dict[str, Any]) -> Dict[str, Any]:
+    def submit_access_request(self, request_payload: dict[str, Any]) -> dict[str, Any]:
         """
         Gửi yêu cầu 'Xin thêm giờ' hoặc 'Em nghĩ trang này bị chặn nhầm' từ trẻ (Tray UI -> IPC)
         lên OGK-Server qua HTTPS POST `/commands/{device_id}/request-access` (NT3).
         """
         self._ensure_valid_access_token()
-        verify_ssl: Any = self.ca_cert_path if (self.ca_cert_path and os.path.exists(self.ca_cert_path)) else False
+        verify_ssl: Any = (
+            self.ca_cert_path
+            if (self.ca_cert_path and os.path.exists(self.ca_cert_path))
+            else False
+        )
         if verify_ssl is False and self.server_url.startswith("https://"):
             logger.warning(
                 f"[SyncClient] Không tìm thấy chứng chỉ TLS tại '{self.ca_cert_path}', tạm tắt verify SSL."
@@ -612,7 +649,11 @@ class AgentSyncClient:
                     "X-Agent-Token": str(self.agent_token),
                 }
                 response = client.post(url, json=request_payload, headers=headers)
-                if response.status_code == 401 and self.refresh_token and self.refresh_access_token():
+                if (
+                    response.status_code == 401
+                    and self.refresh_token
+                    and self.refresh_access_token()
+                ):
                     headers["X-Agent-Token"] = str(self.agent_token)
                     response = client.post(url, json=request_payload, headers=headers)
         except httpx.RequestError as exc:
@@ -638,7 +679,7 @@ class AgentSyncClient:
             "error": f"Máy chủ từ chối yêu cầu (HTTP {response.status_code}): {response.text}",
         }
 
-    def _build_ws_ssl_context(self, ws_url: str) -> Optional[ssl.SSLContext]:
+    def _build_ws_ssl_context(self, ws_url: str) -> ssl.SSLContext | None:
         """Tạo SSLContext ghim chứng chỉ gốc của Server (Certificate Pinning - F5)."""
         if not ws_url.startswith("wss://"):
             return None
@@ -652,7 +693,7 @@ class AgentSyncClient:
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
 
-    def _build_ws_connect_kwargs(self, ws_url: str) -> Dict[str, Any]:
+    def _build_ws_connect_kwargs(self, ws_url: str) -> dict[str, Any]:
         """
         Tự động tương thích giữa `websockets>=14` (`additional_headers`)
         và `websockets 12-13` (`extra_headers`).
@@ -661,7 +702,7 @@ class AgentSyncClient:
             "X-Agent-Token": str(self.agent_token),
             "X-Device-Id": str(self.device_id),
         }
-        kwargs: Dict[str, Any] = {}
+        kwargs: dict[str, Any] = {}
         try:
             params = inspect.signature(websockets.connect).parameters
         except (TypeError, ValueError):
@@ -690,7 +731,9 @@ class AgentSyncClient:
                 rows = self.local_cache.pop_pending_events(limit=500)
                 if not rows:
                     break
-                ids = [int(r["id"]) for r in rows if isinstance(r, dict) and r.get("id") is not None]
+                ids = [
+                    int(r["id"]) for r in rows if isinstance(r, dict) and r.get("id") is not None
+                ]
                 if not ids:
                     break
                 self.local_cache.delete_events_by_ids(ids)

@@ -4,6 +4,7 @@ A multinomial naive Bayes model over distinct hostname words. Unknown words,
 suffixes and repeated tokens never count as extra evidence. No browsing history
 is used for training or retained by the classifier.
 """
+
 import math
 import re
 from collections import Counter
@@ -22,30 +23,44 @@ TRAINING = {
         "class portal student learn support",
     ),
     "gambling": (
-        "casino jackpot slots bonus", "poker casino betting chips",
-        "jackpot casino roulette slots", "bet odds sportsbook betting",
-        "cacuoc nhacai taixiu casino", "nhacai cacuoc bongda taixiu",
-        "slots bet jackpot poker", "bet sportsbook bonus casino",
+        "casino jackpot slots bonus",
+        "poker casino betting chips",
+        "jackpot casino roulette slots",
+        "bet odds sportsbook betting",
+        "cacuoc nhacai taixiu casino",
+        "nhacai cacuoc bongda taixiu",
+        "slots bet jackpot poker",
+        "bet sportsbook bonus casino",
     ),
     "adult": (
-        "adult xxx explicit videos", "xxx adult cams explicit",
-        "nsfw explicit adult clips", "porn xxx adult videos",
-        "phim nguoi lon nguoilon xxx", "adult nsfw porn cams",
-        "xxx porn explicit clips", "nsfw xxx adult chat",
+        "adult xxx explicit videos",
+        "xxx adult cams explicit",
+        "nsfw explicit adult clips",
+        "porn xxx adult videos",
+        "phim nguoi lon nguoilon xxx",
+        "adult nsfw porn cams",
+        "xxx porn explicit clips",
+        "nsfw xxx adult chat",
     ),
     "threats": (
-        "claim prize giveaway reward", "urgent verify password suspended",
-        "wallet verify seed recovery", "urgent suspended login verify",
-        "prize claim reward winner", "password verify unlock urgent",
-        "giveaway claim wallet reward", "nhanthuong trungthuong xacminh khuyenmai",
+        "claim prize giveaway reward",
+        "urgent verify password suspended",
+        "wallet verify seed recovery",
+        "urgent suspended login verify",
+        "prize claim reward winner",
+        "password verify unlock urgent",
+        "giveaway claim wallet reward",
+        "nhanthuong trungthuong xacminh khuyenmai",
     ),
 }
 COUNTS = {key: Counter(" ".join(samples).split()) for key, samples in TRAINING.items()}
 VOCAB = set().union(*COUNTS.values())
 # Additive smoothing prevents any unseen word from zeroing a class.
 LOG_LIKELIHOOD = {
-    key: {word: math.log((counts[word] + .5) / (sum(counts.values()) + .5 * len(VOCAB)))
-          for word in VOCAB}
+    key: {
+        word: math.log((counts[word] + 0.5) / (sum(counts.values()) + 0.5 * len(VOCAB)))
+        for word in VOCAB
+    }
     for key, counts in COUNTS.items()
 }
 
@@ -63,8 +78,8 @@ def classify(domain):
     if not evidence:
         return None
     weight = 1 / sum(math.exp(score - scores[best]) for score in scores.values())
-    if weight >= .92 and len(evidence) >= 2:
+    if weight >= 0.92 and len(evidence) >= 2:
         return best, "block"
-    if weight >= .66:
+    if weight >= 0.66:
         return best, "warn"
     return None

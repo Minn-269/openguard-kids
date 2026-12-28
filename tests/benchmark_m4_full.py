@@ -15,8 +15,8 @@ MỤC TIÊU: Thực nghiệm đo hiệu năng tự động với kích thước 
 Cách chạy (từ thư mục gốc dự án openguard-kids):
     python tests/benchmark_m4_full.py
 """
+
 import asyncio
-from datetime import datetime
 import json
 import math
 import os
@@ -30,7 +30,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Dict, List, Optional
+from datetime import datetime
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(TESTS_DIR)
@@ -63,7 +63,7 @@ def _free_udp_port() -> int:
         return s.getsockname()[1]
 
 
-def _percentile(sorted_vals: List[float], pct: float) -> float:
+def _percentile(sorted_vals: list[float], pct: float) -> float:
     if not sorted_vals:
         return 0.0
     if len(sorted_vals) == 1:
@@ -76,7 +76,7 @@ def _percentile(sorted_vals: List[float], pct: float) -> float:
     return float(sorted_vals[f] * (c - k) + sorted_vals[c] * (k - f))
 
 
-def _summarize_samples(samples: List[float], decimals: int = 2) -> Dict[str, float]:
+def _summarize_samples(samples: list[float], decimals: int = 2) -> dict[str, float]:
     s = sorted(float(x) for x in samples)
     return {
         "count": len(s),
@@ -91,12 +91,13 @@ def _summarize_samples(samples: List[float], decimals: int = 2) -> Dict[str, flo
 
 def _ensure_tls_cert(cert_dir: str) -> tuple[str, str]:
     """Sinh cặp chứng chỉ TLS tự ký SAN 127.0.0.1 phục vụ đo độ trễ HTTPS + WSS thực tế."""
+    import ipaddress
+    from datetime import timedelta, timezone
+
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import NameOID
-    import ipaddress
-    from datetime import timedelta, timezone
 
     os.makedirs(cert_dir, exist_ok=True)
     cert_path = os.path.join(cert_dir, "bench_server.crt")
@@ -141,7 +142,7 @@ def _ensure_tls_cert(cert_dir: str) -> tuple[str, str]:
 # ==============================================================================
 class LocalUpstreamDNSResponder:
     def __init__(self, host: str = "127.0.0.1", port: int = 0):
-        from dnslib import A, DNSRecord, QTYPE, RR
+        from dnslib import QTYPE, RR, A, DNSRecord
 
         self._DNSRecord = DNSRecord
         self._RR = RR
@@ -152,7 +153,7 @@ class LocalUpstreamDNSResponder:
         self.sock.bind((host, port))
         self.port = self.sock.getsockname()[1]
         self._running = False
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
 
     def start(self) -> None:
         self._running = True
@@ -170,7 +171,9 @@ class LocalUpstreamDNSResponder:
                 reply = req.reply()
                 if req.q.qtype == self._QTYPE.A:
                     reply.add_answer(
-                        self._RR(req.q.qname, self._QTYPE.A, rdata=self._A("93.184.216.34"), ttl=120)
+                        self._RR(
+                            req.q.qname, self._QTYPE.A, rdata=self._A("93.184.216.34"), ttl=120
+                        )
                     )
                 self.sock.sendto(reply.pack(), addr)
             except Exception:
@@ -274,7 +277,7 @@ def _run_isolated_agent_worker(
             with conn:
                 cmd = conn.recv(64).decode("utf-8", errors="ignore").strip().upper()
                 if cmd == "READY":
-                    conn.sendall(f"OK:{dns_proxy.listen_port}\n".encode("utf-8"))
+                    conn.sendall(f"OK:{dns_proxy.listen_port}\n".encode())
                 elif cmd == "IDLE":
                     mode["peak"] = False
                     conn.sendall(b"OK:IDLE\n")
@@ -316,7 +319,7 @@ def _query_dns_once_ms(host: str, port: int, domain: str, timeout: float = 2.0) 
 # ==============================================================================
 # PHÉP ĐO 1 & 2: CPU/RAM Agent (30 mẫu Rảnh + 30 mẫu Cao điểm) & Độ trễ DNS (3x30 mẫu)
 # ==============================================================================
-def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> Dict[str, dict]:
+def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> dict[str, dict]:
     import psutil
     from tray_ui.ipc_client import TrayIPCClient
 
@@ -369,8 +372,8 @@ def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> Dict[str, dict]:
         #     Chuẩn hóa theo tổng số nhân logic (thang 0–100% giống Task Manager Windows)
         # ------------------------------------------------------------------
         _send_worker_cmd(ctrl_port, "IDLE")
-        idle_cpu_samples: List[float] = []
-        idle_ram_samples: List[float] = []
+        idle_cpu_samples: list[float] = []
+        idle_ram_samples: list[float] = []
         for _ in range(SAMPLE_COUNT):
             cpu_val = ps_proc.cpu_percent(interval=0.06) / logical_cores
             ram_mb = ps_proc.memory_info().rss / (1024.0 * 1024.0)
@@ -406,14 +409,16 @@ def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> Dict[str, dict]:
                     pass
 
         _send_worker_cmd(ctrl_port, "PEAK")
-        load_threads = [threading.Thread(target=_burst_load_generator, daemon=True) for _ in range(2)]
+        load_threads = [
+            threading.Thread(target=_burst_load_generator, daemon=True) for _ in range(2)
+        ]
         for t in load_threads:
             t.start()
         time.sleep(0.1)
         ps_proc.cpu_percent(interval=None)
 
-        peak_cpu_samples: List[float] = []
-        peak_ram_samples: List[float] = []
+        peak_cpu_samples: list[float] = []
+        peak_ram_samples: list[float] = []
         for _ in range(SAMPLE_COUNT):
             cpu_val = ps_proc.cpu_percent(interval=0.06) / logical_cores
             ram_mb = ps_proc.memory_info().rss / (1024.0 * 1024.0)
@@ -456,22 +461,24 @@ def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> Dict[str, dict]:
             _query_dns_once_ms("127.0.0.1", actual_dns_port, "hcmus.edu.vn")
 
         # (2A) Không có Agent — truy vấn thẳng tới máy chủ DNS đích (30 mẫu)
-        dns_without_agent_ms: List[float] = []
+        dns_without_agent_ms: list[float] = []
         for i in range(SAMPLE_COUNT):
             dom = edu_domains[i % len(edu_domains)]
             dns_without_agent_ms.append(_query_dns_once_ms("127.0.0.1", upstream.port, dom))
 
         # (2B) Có Agent — truy vấn tên miền hợp lệ được kiểm duyệt & forward qua LocalDNSProxy (30 mẫu)
-        dns_with_agent_forward_ms: List[float] = []
+        dns_with_agent_forward_ms: list[float] = []
         for i in range(SAMPLE_COUNT):
             dom = edu_domains[i % len(edu_domains)]
             dns_with_agent_forward_ms.append(_query_dns_once_ms("127.0.0.1", actual_dns_port, dom))
 
         # (2C) Có Agent — truy vấn tên miền bị chặn / SafeSearch / Canary DoH trả lời ngay từ RAM (30 mẫu)
-        dns_with_agent_intercept_ms: List[float] = []
+        dns_with_agent_intercept_ms: list[float] = []
         for i in range(SAMPLE_COUNT):
             dom = intercepted_domains[i % len(intercepted_domains)]
-            dns_with_agent_intercept_ms.append(_query_dns_once_ms("127.0.0.1", actual_dns_port, dom))
+            dns_with_agent_intercept_ms.append(
+                _query_dns_once_ms("127.0.0.1", actual_dns_port, dom)
+            )
 
         return {
             "agent_cpu_idle_pct": _summarize_samples(idle_cpu_samples),
@@ -480,7 +487,9 @@ def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> Dict[str, dict]:
             "agent_ram_peak_mb": _summarize_samples(peak_ram_samples),
             "dns_without_agent_ms": _summarize_samples(dns_without_agent_ms, decimals=3),
             "dns_with_agent_forward_ms": _summarize_samples(dns_with_agent_forward_ms, decimals=3),
-            "dns_with_agent_intercept_ms": _summarize_samples(dns_with_agent_intercept_ms, decimals=3),
+            "dns_with_agent_intercept_ms": _summarize_samples(
+                dns_with_agent_intercept_ms, decimals=3
+            ),
         }
     finally:
         try:
@@ -500,7 +509,7 @@ def run_agent_resource_and_dns_benchmarks(tmp_dir: str) -> Dict[str, dict]:
 #           & đẩy RELOAD_POLICY qua WebSocket (WSS) -> Agent nhận tín hiệu, tải
 #           GET /policy/{device_id}, kiểm tra chữ ký HMAC và nạp vào PolicyEnforcer.
 # ==============================================================================
-def run_policy_propagation_benchmark(tmp_dir: str) -> Dict[str, float]:
+def run_policy_propagation_benchmark(tmp_dir: str) -> dict[str, float]:
     import httpx
     import uvicorn
     import websockets
@@ -517,7 +526,8 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> Dict[str, float]:
     orig_cwd = os.getcwd()
     os.chdir(SERVER_DIR)
     try:
-        from core.database import engine as server_engine, init_db
+        from core.database import engine as server_engine
+        from core.database import init_db
         from core.rate_limit import _request_history
         from main import app as server_app
     finally:
@@ -583,7 +593,11 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> Dict[str, float]:
             r_code = client.post(
                 f"{https_url}/enroll/create-code",
                 headers=auth_headers,
-                json={"child_name": "Bé Benchmark", "device_name": "Bench-PC-Win11", "age_group": "6-11"},
+                json={
+                    "child_name": "Bé Benchmark",
+                    "device_name": "Bench-PC-Win11",
+                    "age_group": "6-11",
+                },
             )
             enroll_code = r_code.json()["enrollment_code"]
 
@@ -623,8 +637,8 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> Dict[str, float]:
             else {"extra_headers": {"X-Agent-Token": agent_token}}
         )
 
-        async def _measure_30_policy_updates() -> List[float]:
-            latencies: List[float] = []
+        async def _measure_30_policy_updates() -> list[float]:
+            latencies: list[float] = []
             ws_endpoint = f"{wss_url}/commands/ws/{device_id}"
             async with websockets.connect(ws_endpoint, ssl=ssl_ctx, **ws_hdr_kw) as ws:
                 async with httpx.AsyncClient(verify=cert_path, timeout=10.0) as aclient:
@@ -648,7 +662,9 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> Dict[str, float]:
                         raw_ws_msg = await asyncio.wait_for(ws.recv(), timeout=5.0)
                         r_put = await put_task
                         if r_put.status_code != 200:
-                            raise RuntimeError(f"PUT /policy thất bại: {r_put.status_code} {r_put.text}")
+                            raise RuntimeError(
+                                f"PUT /policy thất bại: {r_put.status_code} {r_put.text}"
+                            )
 
                         ws_cmd = json.loads(raw_ws_msg)
                         # Thực thi đúng quy trình của Agent khi nhận lệnh RELOAD_POLICY qua WebSocket:
@@ -698,14 +714,20 @@ def main() -> int:
         print("\n[1/2] Đang đo CPU/RAM của tiến trình OGK-Agent & Độ trễ phân giải DNS (30 mẫu)...")
         res_part1 = run_agent_resource_and_dns_benchmarks(tmp_dir)
 
-        print("[2/2] Đang đo độ trễ áp dụng chính sách Dashboard -> Agent qua HTTPS+WSS (30 mẫu)...")
+        print(
+            "[2/2] Đang đo độ trễ áp dụng chính sách Dashboard -> Agent qua HTTPS+WSS (30 mẫu)..."
+        )
         policy_sync_stats = run_policy_propagation_benchmark(tmp_dir)
 
         dns_overhead_p50 = round(
-            res_part1["dns_with_agent_forward_ms"]["p50"] - res_part1["dns_without_agent_ms"]["p50"], 3
+            res_part1["dns_with_agent_forward_ms"]["p50"]
+            - res_part1["dns_without_agent_ms"]["p50"],
+            3,
         )
         dns_overhead_p95 = round(
-            res_part1["dns_with_agent_forward_ms"]["p95"] - res_part1["dns_without_agent_ms"]["p95"], 3
+            res_part1["dns_with_agent_forward_ms"]["p95"]
+            - res_part1["dns_without_agent_ms"]["p95"],
+            3,
         )
 
         report = {
@@ -715,7 +737,7 @@ def main() -> int:
                 "os": f"{platform.system()} {platform.release()} ({platform.version()})",
                 "python": platform.python_version(),
                 "cpu_logical_cores": psutil.cpu_count(logical=True),
-                "total_ram_gb": round(psutil.virtual_memory().total / (1024.0 ** 3), 2),
+                "total_ram_gb": round(psutil.virtual_memory().total / (1024.0**3), 2),
             },
             "metrics": {
                 **res_part1,
@@ -734,7 +756,9 @@ def main() -> int:
 
         m = report["metrics"]
         print("\n" + "-" * 78)
-        print(f"{'HẠNG MỤC ĐO (N = 30 MẪU)':<44} | {'MIN':>7} | {'MEAN':>7} | {'P50':>7} | {'P95':>7} | {'MAX':>7}")
+        print(
+            f"{'HẠNG MỤC ĐO (N = 30 MẪU)':<44} | {'MIN':>7} | {'MEAN':>7} | {'P50':>7} | {'P95':>7} | {'MAX':>7}"
+        )
         print("-" * 78)
         rows = [
             ("1. Agent CPU — Lúc rảnh (%)", m["agent_cpu_idle_pct"]),
@@ -752,8 +776,12 @@ def main() -> int:
                 f"{st['p50']:>7.2f} | {st['p95']:>7.2f} | {st['max']:>7.2f}"
             )
         print("-" * 78)
-        print(f"  * Độ trễ tăng thêm của LocalDNSProxy: Δp50 = {dns_overhead_p50:+.3f} ms | Δp95 = {dns_overhead_p95:+.3f} ms")
-        print(f"  * Đối chiếu ngưỡng F4 (< 5000 ms): p95 = {policy_sync_stats['p95']:.2f} ms -> ĐẠT CHUẨN XUẤT SẮC")
+        print(
+            f"  * Độ trễ tăng thêm của LocalDNSProxy: Δp50 = {dns_overhead_p50:+.3f} ms | Δp95 = {dns_overhead_p95:+.3f} ms"
+        )
+        print(
+            f"  * Đối chiếu ngưỡng F4 (< 5000 ms): p95 = {policy_sync_stats['p95']:.2f} ms -> ĐẠT CHUẨN XUẤT SẮC"
+        )
         print(f"  * Đã lưu kết quả JSON đầy đủ tại: {out_json}")
         print("=" * 78)
 

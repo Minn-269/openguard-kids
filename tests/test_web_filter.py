@@ -1,19 +1,21 @@
 """Offline regression tests. No public DNS, feed downloads or OS DNS changes."""
-from pathlib import Path
+
 import socket
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from dnslib import A, AAAA, DNSRecord, QTYPE, RCODE, RR
+from dnslib import AAAA, QTYPE, RCODE, RR, A, DNSRecord
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "ogk-agent")]
 from service.dns_proxy import FAMILY_SERVERS, LocalDNSProxy
 from service.domain_feeds import DomainFeeds, parse_feed
+
 from shared.web_policy import approved_host
 
 
@@ -35,7 +37,13 @@ class WebFilterTests(unittest.TestCase):
     def test_strict_and_exceptions(self):
         self.proxy.configure_web_filter({"strict": True, "allowlist": ["sub.example.org"]})
         self.proxy.update_blocklist(["example.org", "edu.vn", "tongdai111.vn"])
-        for name in ["tongdai111.vn", "www.tongdai111.vn", "sub.example.org.", "a.edu.vn", "b.gov.vn"]:
+        for name in [
+            "tongdai111.vn",
+            "www.tongdai111.vn",
+            "sub.example.org.",
+            "a.edu.vn",
+            "b.gov.vn",
+        ]:
             self.assertFalse(self.proxy._is_domain_blocked(name))
         for name in ["fakeedu.vn", "example.org", "a.sub.example.org", "www.new.example"]:
             self.assertTrue(self.proxy._is_domain_blocked(name))
@@ -73,8 +81,9 @@ class WebFilterTests(unittest.TestCase):
 
     @patch("service.dns_proxy.socket.socket")
     def test_family_sinkhole_warn_and_bypass(self, socket):
-        self.proxy.configure_web_filter({"family_dns": True, "ai": True, "gambling": True,
-                                         "allowlist": ["allowed.example"]})
+        self.proxy.configure_web_filter(
+            {"family_dns": True, "ai": True, "gambling": True, "allowlist": ["allowed.example"]}
+        )
         upstream = socket.return_value.__enter__.return_value
 
         def answer(_size):
@@ -123,8 +132,9 @@ class WebFilterTests(unittest.TestCase):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as resolver:
             resolver.bind(("127.0.0.1", 0))
             resolver.settimeout(2)
-            proxy = LocalDNSProxy(listen_port=0, upstream_dns="127.0.0.1",
-                                  upstream_port=resolver.getsockname()[1])
+            proxy = LocalDNSProxy(
+                listen_port=0, upstream_dns="127.0.0.1", upstream_port=resolver.getsockname()[1]
+            )
             proxy.configure_web_filter({"ai": True, "gambling": True})
             worker = threading.Thread(target=proxy.start_background, daemon=True)
             worker.start()
@@ -132,12 +142,14 @@ class WebFilterTests(unittest.TestCase):
                 for _ in range(100):
                     if proxy.listen_port:
                         break
-                    time.sleep(.01)
+                    time.sleep(0.01)
                 port = proxy.listen_port
                 packet = DNSRecord.question("casino-jackpot.example")
                 response = DNSRecord.parse(packet.send("127.0.0.1", port, timeout=2))
                 self.assertEqual(str(response.rr[0].rdata), "0.0.0.0")
-                proxy.configure_web_filter({"strict": True, "allowlist": ["casino-jackpot.example"]})
+                proxy.configure_web_filter(
+                    {"strict": True, "allowlist": ["casino-jackpot.example"]}
+                )
 
                 def serve():
                     raw, client = resolver.recvfrom(4096)

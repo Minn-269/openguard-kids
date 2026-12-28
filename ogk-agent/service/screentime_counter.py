@@ -6,11 +6,12 @@ MỤC TIÊU: Đếm thời gian sử dụng thực tế bằng đồng hồ đơ
           phát hiện hành vi chỉnh lùi đồng hồ hệ thống (Clock Tampering - F1),
           và khóa màn hình khi hết hạn mức (Quota) hoặc rơi vào khung giờ cấm.
 """
+
+import ctypes
+import logging
 import os
 import sys
 import time
-import ctypes
-import logging
 
 import psutil
 
@@ -30,6 +31,7 @@ logger = logging.getLogger("OGKScreenTime")
 
 class _LASTINPUTINFO(ctypes.Structure):
     """Cấu trúc LASTINPUTINFO của Win32 API dùng cho `user32.GetLastInputInfo`."""
+
     _fields_ = [
         ("cbSize", ctypes.c_uint),
         ("dwTime", ctypes.c_uint),
@@ -131,10 +133,7 @@ class ScreenTimeCounter:
                 continue
 
         # Không tính giờ nếu không thao tác chuột/bàn phím quá 5 phút (300 giây)
-        if self.get_idle_seconds() > self.idle_timeout_seconds:
-            return False
-
-        return True
+        return self.get_idle_seconds() <= self.idle_timeout_seconds
 
     def tick(self) -> int:
         """
@@ -146,7 +145,7 @@ class ScreenTimeCounter:
         delta = now - self._last_tick
         self._last_tick = now
         if delta > 0 and self.is_user_session_active():
-            self.used_seconds_today += int(round(delta))
+            self.used_seconds_today += round(delta)
         return int(self.used_seconds_today // 60)
 
     def reset_for_new_day(self):
@@ -165,7 +164,9 @@ class ScreenTimeCounter:
         logger.warning(f"[LOCK] Khóa màn hình: {reason}")
 
         if self.dry_run:
-            logger.info("[LOCK][DRY-RUN] Đã gọi lệnh khóa màn hình (bỏ qua khóa thật khi kiểm thử).")
+            logger.info(
+                "[LOCK][DRY-RUN] Đã gọi lệnh khóa màn hình (bỏ qua khóa thật khi kiểm thử)."
+            )
             return
 
         try:

@@ -5,20 +5,39 @@ MỤC TIÊU: Quét tiến trình định kỳ qua `psutil`, đóng các file th�
           (theo tên tiến trình lẫn theo mã băm SHA-256 chống đổi tên file .exe)
           và bắn sự kiện sang Tray UI / LocalCache để hiển thị thông báo rõ lý do cho trẻ.
 """
+
 import hashlib
 import os
 import threading
-from typing import Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
 
 import psutil
 
 SAFE_SYSTEM_EXES = {
-    "system", "registry", "smss.exe", "csrss.exe", "wininit.exe",
-    "services.exe", "lsass.exe", "svchost.exe", "winlogon.exe",
-    "explorer.exe", "dwm.exe", "taskhostw.exe", "sihost.exe",
-    "runtimebroker.exe", "conhost.exe", "fontdrvhost.exe",
-    "spoolsv.exe", "searchindexer.exe", "ctfmon.exe", "logonui.exe",
-    "cmd.exe", "powershell.exe", "python.exe", "pythonw.exe",
+    "system",
+    "registry",
+    "smss.exe",
+    "csrss.exe",
+    "wininit.exe",
+    "services.exe",
+    "lsass.exe",
+    "svchost.exe",
+    "winlogon.exe",
+    "explorer.exe",
+    "dwm.exe",
+    "taskhostw.exe",
+    "sihost.exe",
+    "runtimebroker.exe",
+    "conhost.exe",
+    "fontdrvhost.exe",
+    "spoolsv.exe",
+    "searchindexer.exe",
+    "ctfmon.exe",
+    "logonui.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "python.exe",
+    "pythonw.exe",
 }
 
 _MAX_SHA256_CACHE_SIZE = 1024
@@ -33,10 +52,10 @@ class AppController:
         """
         self.on_app_blocked = on_app_blocked_callback
         # Bộ nhớ đệm mã băm theo cặp (đường dẫn chuẩn hóa, thời gian sửa đổi file)
-        self._sha256_cache: Dict[Tuple[str, float], str] = {}
+        self._sha256_cache: dict[tuple[str, float], str] = {}
         self._cache_lock = threading.Lock()
 
-    def _get_exe_sha256(self, exe_path: str) -> Optional[str]:
+    def _get_exe_sha256(self, exe_path: str) -> str | None:
         """
         Tính mã băm SHA-256 của tệp thực thi `.exe` có kèm cache theo `(exe_path, mtime)`
         để tránh đọc lại ổ cứng liên tục mỗi chu kỳ quét 2 giây.
@@ -71,8 +90,7 @@ class AppController:
 
         with self._cache_lock:
             stale_keys = [
-                key for key in self._sha256_cache
-                if key[0] == norm_path and key[1] != mtime
+                key for key in self._sha256_cache if key[0] == norm_path and key[1] != mtime
             ]
             for stale_key in stale_keys:
                 self._sha256_cache.pop(stale_key, None)
@@ -87,10 +105,10 @@ class AppController:
 
     def scan_and_enforce(
         self,
-        blacklist_exes: List[str],
-        whitelist_exes: List[str],
+        blacklist_exes: list[str],
+        whitelist_exes: list[str],
         is_study_hour: bool = False,
-        blacklist_sha256: Optional[List[str]] = None,
+        blacklist_sha256: list[str] | None = None,
     ):
         """
         Duyệt danh sách tiến trình đang chạy và chặn ứng dụng vi phạm:
@@ -102,9 +120,7 @@ class AppController:
         """
         blacklist = {exe.lower().strip() for exe in (blacklist_exes or []) if exe and exe.strip()}
         whitelist = {exe.lower().strip() for exe in (whitelist_exes or []) if exe and exe.strip()}
-        sha256_blacklist = {
-            h.lower().strip() for h in (blacklist_sha256 or []) if h and h.strip()
-        }
+        sha256_blacklist = {h.lower().strip() for h in (blacklist_sha256 or []) if h and h.strip()}
         current_pid = os.getpid()
 
         notified_apps = set()
@@ -129,15 +145,27 @@ class AppController:
                     exe_path = None
                     try:
                         exe_path = proc.exe()
-                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                    except (
+                        psutil.NoSuchProcess,
+                        psutil.AccessDenied,
+                        psutil.ZombieProcess,
+                        OSError,
+                    ):
                         exe_path = None
 
                     if exe_path:
                         exe_hash = self._get_exe_sha256(exe_path)
                         if exe_hash and exe_hash in sha256_blacklist:
-                            block_reason = "Phát hiện ứng dụng bị giới hạn qua chữ ký tệp thực thi (SHA-256)"
+                            block_reason = (
+                                "Phát hiện ứng dụng bị giới hạn qua chữ ký tệp thực thi (SHA-256)"
+                            )
 
-                if block_reason is None and is_study_hour and whitelist and exe_name not in whitelist:
+                if (
+                    block_reason is None
+                    and is_study_hour
+                    and whitelist
+                    and exe_name not in whitelist
+                ):
                     block_reason = "Đang trong giờ học, chỉ cho phép các ứng dụng học tập"
 
                 if block_reason:
@@ -158,7 +186,7 @@ class AppController:
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                 continue
 
-    def get_active_foreground_app(self) -> Optional[str]:
+    def get_active_foreground_app(self) -> str | None:
         """
         Lấy tên file .exe của cửa sổ đang active trên màn hình (hoặc tiến trình người dùng đang chạy)
         để gửi kèm trong gói tin HeartbeatRequest.

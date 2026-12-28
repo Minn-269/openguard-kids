@@ -1,6 +1,7 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime
+
 from core.database import Base
+from sqlalchemy import Column, DateTime, Integer, String
 
 
 class Parent(Base):

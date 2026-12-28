@@ -1,6 +1,7 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+
 from core.database import Base
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
 
 
 class AccessRequest(Base):

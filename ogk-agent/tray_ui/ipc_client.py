@@ -4,16 +4,17 @@ PHỤ TRÁCH: Quang Minh - Giai đoạn 3
 MỤC TIÊU: Client chạy trong phiên User của trẻ để hỏi trạng thái và gửi yêu cầu "Xin thêm giờ"
           sang Windows Service qua TCP `127.0.0.1:49152` kèm `Local Token`.
 """
+
 import json
 import os
 import socket
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class TrayIPCClient:
     def __init__(
         self,
-        token_file_path: Optional[str] = None,
+        token_file_path: str | None = None,
         host: str = "127.0.0.1",
         port: int = 49152,
         timeout: float = 3.0,
@@ -39,9 +40,9 @@ class TrayIPCClient:
     def send_ipc_command(
         self,
         action: str,
-        payload: Optional[Dict[str, Any]] = None,
-        token_override: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        payload: dict[str, Any] | None = None,
+        token_override: str | None = None,
+    ) -> dict[str, Any]:
         """
         Mở kết nối TCP tới `(self.host, self.port)`, gửi gói tin JSON kèm `token`,
         và nhận toàn bộ phản hồi JSON từ `LocalIPCServer`.
@@ -88,7 +89,7 @@ class TrayIPCClient:
                 }
             return parsed
 
-        except (ConnectionRefusedError, TimeoutError, socket.timeout, OSError) as exc:
+        except (ConnectionRefusedError, TimeoutError, OSError) as exc:
             return {
                 "ok": False,
                 "error": f"Không thể kết nối OGK Service tại {self.host}:{self.port}: {exc}",

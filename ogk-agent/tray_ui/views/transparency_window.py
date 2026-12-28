@@ -7,14 +7,14 @@ MỤC TIÊU: Màn hình minh bạch (Transparency View) viết bằng ngôn ng�
             2. Hôm nay em đã dùng gì? (kèm thống kê 7 ngày, Top 10 App & Web từ `/reports/{device_id}/summary`)
             3. Nhật ký thay đổi luật của bố mẹ (đồng bộ trực tiếp với `/audit` của Server theo NT5)
 """
-from datetime import datetime
+
 import threading
 import tkinter as tk
+from datetime import datetime
 from tkinter import ttk
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-
-DEFAULT_PERMANENT_ALLOWLIST: List[str] = [
+DEFAULT_PERMANENT_ALLOWLIST: list[str] = [
     "tongdai111.vn (Tổng đài Quốc gia Bảo vệ Trẻ em 111)",
     "baovetreem.gov.vn (Cục Trẻ em)",
     "moet.gov.vn (Bộ Giáo dục và Đào tạo)",
@@ -22,7 +22,7 @@ DEFAULT_PERMANENT_ALLOWLIST: List[str] = [
     "Các cổng thông tin cơ quan nhà nước *.gov.vn",
 ]
 
-DAY_NAMES_VI: Dict[str, str] = {
+DAY_NAMES_VI: dict[str, str] = {
     "mon": "Thứ Hai",
     "tue": "Thứ Ba",
     "wed": "Thứ Tư",
@@ -32,7 +32,7 @@ DAY_NAMES_VI: Dict[str, str] = {
     "sun": "Chủ Nhật",
 }
 
-AUDIT_ACTION_LABELS_VI: Dict[str, str] = {
+AUDIT_ACTION_LABELS_VI: dict[str, str] = {
     "UPDATE_POLICY": "Bố mẹ cập nhật quy tắc dùng máy",
     "UPDATE_QUOTA": "Bố mẹ điều chỉnh hạn mức giờ",
     "CREATE_ENROLL_CODE": "Bố mẹ tạo mã ghép nối thiết bị",
@@ -49,17 +49,17 @@ AUDIT_ACTION_LABELS_VI: Dict[str, str] = {
 }
 
 
-def format_blocked_schedule_vi(blocked_hours: Optional[Dict[str, Any]]) -> str:
+def format_blocked_schedule_vi(blocked_hours: dict[str, Any] | None) -> str:
     """Chuyển cấu trúc `blocked_hours` trong Policy sang chuỗi tiếng Việt dễ đọc cho trẻ."""
     if not isinstance(blocked_hours, dict) or not blocked_hours:
         return "Hiện bố mẹ chưa đặt khung giờ nghỉ cố định trong tuần."
 
-    lines: List[str] = []
+    lines: list[str] = []
     for key in ("mon", "tue", "wed", "thu", "fri", "sat", "sun"):
         slots = blocked_hours.get(key) or []
         if not slots:
             continue
-        formatted_slots: List[str] = []
+        formatted_slots: list[str] = []
         for slot in slots:
             if isinstance(slot, dict):
                 start, end = slot.get("start"), slot.get("end")
@@ -105,8 +105,8 @@ def _format_ranked_item(item: Any, default_unit: str = "lần") -> str:
         return f"{name} ({int(item['minutes'])} phút)"
     if "duration_minutes" in item and item["duration_minutes"] is not None:
         return f"{name} ({int(item['duration_minutes'])} phút)"
-    if "duration_seconds" in item and item["duration_seconds"]:
-        mins = max(1, int(round(int(item["duration_seconds"]) / 60)))
+    if item.get("duration_seconds"):
+        mins = max(1, round(int(item["duration_seconds"]) / 60))
         return f"{name} ({mins} phút)"
     if "count" in item and item["count"] is not None:
         return f"{name} ({int(item['count'])} {default_unit})"
@@ -115,7 +115,7 @@ def _format_ranked_item(item: Any, default_unit: str = "lần") -> str:
     return str(name)
 
 
-def extract_server_report_highlights(report_summary: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def extract_server_report_highlights(report_summary: dict[str, Any] | None) -> dict[str, Any]:
     """
     Trích xuất số liệu tóm tắt từ phản hồi `GET /reports/{device_id}/summary` (NT5)
     để hiển thị nhất quán trên Tab 2 cho trẻ, tương thích linh hoạt với cấu trúc JSON của Server.
@@ -130,12 +130,8 @@ def extract_server_report_highlights(report_summary: Optional[Dict[str, Any]]) -
             "blocked_total": 0,
         }
 
-    raw_daily = (
-        report_summary.get("daily_usage_minutes")
-        or report_summary.get("daily_usage")
-        or []
-    )
-    daily_lines: List[str] = []
+    raw_daily = report_summary.get("daily_usage_minutes") or report_summary.get("daily_usage") or []
+    daily_lines: list[str] = []
     computed_week_total = 0
     for row in raw_daily[-7:]:
         if isinstance(row, dict):
@@ -187,7 +183,7 @@ def extract_server_report_highlights(report_summary: Optional[Dict[str, Any]]) -
     }
 
 
-def format_server_audit_entry_for_child(entry: Dict[str, Any]) -> Dict[str, str]:
+def format_server_audit_entry_for_child(entry: dict[str, Any]) -> dict[str, str]:
     """
     Chuyển 1 bản ghi `AuditLog` từ API `GET /audit` của Server sang dòng nhật ký dễ hiểu
     cho học sinh cấp 1 trên Tab 3, vẫn giữ nguyên thông tin trung thực theo Nguyên tắc NT5.
@@ -197,7 +193,7 @@ def format_server_audit_entry_for_child(entry: Dict[str, Any]) -> Dict[str, str]
 
     actor = str(entry.get("actor") or "").strip()
     details = str(entry.get("details") or entry.get("detail") or "").strip()
-    detail_parts: List[str] = []
+    detail_parts: list[str] = []
     if details:
         detail_parts.append(details)
     if actor:
@@ -213,15 +209,15 @@ def format_server_audit_entry_for_child(entry: Dict[str, Any]) -> Dict[str, str]
 
 
 def merge_nt5_audit_logs(
-    server_audit_logs: Optional[List[Dict[str, Any]]],
-    ipc_history: Optional[List[Dict[str, Any]]],
-    local_change_logs: Optional[List[Dict[str, Any]]],
-) -> List[Dict[str, str]]:
+    server_audit_logs: list[dict[str, Any]] | None,
+    ipc_history: list[dict[str, Any]] | None,
+    local_change_logs: list[dict[str, Any]] | None,
+) -> list[dict[str, str]]:
     """
     Gộp và khử trùng lặp nhật ký thay đổi luật từ 3 nguồn (ưu tiên bản ghi chuẩn từ Server `/audit`
     để đảm bảo trẻ xem đúng bộ lịch sử giống hệt phụ huynh theo NT5, bổ sung thêm log cục bộ nếu offline).
     """
-    merged: List[Dict[str, str]] = []
+    merged: list[dict[str, str]] = []
     seen = set()
 
     for raw_entry in server_audit_logs or []:
@@ -253,9 +249,9 @@ def merge_nt5_audit_logs(
 
 def fetch_nt5_server_data(
     ipc_client: Any = None,
-    policy_info: Optional[Dict[str, Any]] = None,
+    policy_info: dict[str, Any] | None = None,
     page_size: int = 25,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """
     Lấy dữ liệu báo cáo (`/reports/{device_id}/summary`) và Nhật ký kiểm toán (`/audit`)
     thông qua IPC `GET_NT5_SERVER_DATA` để tuân thủ NTFS ACL (Tray UI không đọc `agent_config.json`).
@@ -284,7 +280,11 @@ def fetch_nt5_server_data(
                 "synced_at": resp.get("synced_at"),
                 "error": resp.get("error"),
             }
-        err = resp.get("error") if isinstance(resp, dict) else "Không thể gọi IPC GET_NT5_SERVER_DATA."
+        err = (
+            resp.get("error")
+            if isinstance(resp, dict)
+            else "Không thể gọi IPC GET_NT5_SERVER_DATA."
+        )
         return {
             "online": False,
             "report_summary": None,
@@ -305,7 +305,7 @@ def fetch_nt5_server_data(
 def _resolve_transparency_data(
     policy_info: Any,
     ipc_client: Any = None,
-) -> Tuple[Dict[str, Any], Any]:
+) -> tuple[dict[str, Any], Any]:
     """
     Hỗ trợ linh hoạt cả 2 cách gọi:
       - `show_transparency_window(policy_info_dict)` (truyền sẵn dict từ `GET_TRANSPARENCY_INFO`).
@@ -326,10 +326,10 @@ def _resolve_transparency_data(
     return {}, ipc_client
 
 
-def _acquire_window(parent: Optional[tk.Misc], title: str) -> Tuple[tk.Toplevel, Optional[tk.Tk]]:
+def _acquire_window(parent: tk.Misc | None, title: str) -> tuple[tk.Toplevel, tk.Tk | None]:
     """Tạo `Toplevel` an toàn trên luồng chính Tkinter hoặc tự tạo `Tk` ẩn nếu chạy độc lập."""
     master = parent if parent is not None else getattr(tk, "_default_root", None)
-    owned_root: Optional[tk.Tk] = None
+    owned_root: tk.Tk | None = None
     if master is None:
         owned_root = tk.Tk()
         owned_root.withdraw()
@@ -366,10 +366,10 @@ def _create_scrollable_frame(parent_tab: tk.Frame) -> tk.Frame:
 def show_transparency_window(
     policy_info: Any = None,
     ipc_client: Any = None,
-    local_change_logs: Optional[List[Dict[str, Any]]] = None,
-    parent: Optional[tk.Misc] = None,
-    server_report_summary: Optional[Dict[str, Any]] = None,
-    server_audit_logs: Optional[List[Dict[str, Any]]] = None,
+    local_change_logs: list[dict[str, Any]] | None = None,
+    parent: tk.Misc | None = None,
+    server_report_summary: dict[str, Any] | None = None,
+    server_audit_logs: list[dict[str, Any]] | None = None,
 ) -> tk.Toplevel:
     """
     Hiển thị cửa sổ Minh bạch gồm 3 tab rõ ràng dành cho trẻ (Nguyên tắc NT1, NT5, NT6 & F3):
@@ -379,11 +379,9 @@ def show_transparency_window(
     """
     data, resolved_ipc = _resolve_transparency_data(policy_info, ipc_client)
 
-    nt5_state: Dict[str, Any] = {
+    nt5_state: dict[str, Any] = {
         "loading": bool(
-            resolved_ipc is not None
-            and server_report_summary is None
-            and server_audit_logs is None
+            resolved_ipc is not None and server_report_summary is None and server_audit_logs is None
         ),
         "online": bool(server_report_summary is not None or server_audit_logs is not None),
         "report_summary": server_report_summary,
@@ -447,9 +445,9 @@ def show_transparency_window(
     notebook.add(tab_usage, text="2. Hôm nay em đã dùng gì?")
     notebook.add(tab_changelog, text="3. Nhật ký thay đổi luật của bố mẹ")
 
-    current_info_holder: Dict[str, Any] = {"info": data}
+    current_info_holder: dict[str, Any] = {"info": data}
 
-    def _render_tabs(info: Dict[str, Any], server_data: Dict[str, Any]) -> None:
+    def _render_tabs(info: dict[str, Any], server_data: dict[str, Any]) -> None:
         for frame in (tab_privacy, tab_usage, tab_changelog):
             for child in frame.winfo_children():
                 child.destroy()
@@ -462,7 +460,9 @@ def show_transparency_window(
         # TAB 1: ỨNG DỤNG NÀY GHI NHẬN GÌ VỀ EM? (NT1 & F3)
         # =====================================================================
         mgr_role = managed_by.get("role", "Bố/Mẹ (Phụ huynh quản lý thiết bị)")
-        connected = bool(managed_by.get("server_connected", False) or server_data.get("online", False))
+        connected = bool(
+            managed_by.get("server_connected", False) or server_data.get("online", False)
+        )
         conn_text = (
             "Đang kết nối với bảng điều khiển của Bố/Mẹ"
             if connected
@@ -621,10 +621,14 @@ def show_transparency_window(
         nt5_report_card.pack(fill="x", pady=(0, 8))
 
         if server_data.get("loading"):
-            report_status_text = "Đang đồng bộ báo cáo 7 ngày & Top 10 ứng dụng/trang web từ máy chủ Bố/Mẹ..."
+            report_status_text = (
+                "Đang đồng bộ báo cáo 7 ngày & Top 10 ứng dụng/trang web từ máy chủ Bố/Mẹ..."
+            )
             report_status_color = "#B45309"
         elif report_highlights["has_data"]:
-            report_status_text = "Báo cáo đồng bộ cùng bộ số liệu trên điện thoại Bố/Mẹ (Nguyên tắc NT5):"
+            report_status_text = (
+                "Báo cáo đồng bộ cùng bộ số liệu trên điện thoại Bố/Mẹ (Nguyên tắc NT5):"
+            )
             report_status_color = "#1D4ED8"
         else:
             note_err = server_data.get("error") or "Chưa kết nối tới máy chủ để tải báo cáo 7 ngày."
@@ -659,8 +663,10 @@ def show_transparency_window(
                 else "Chưa có trang web nào trong thống kê tuần này."
             )
             for line in (
-                f"• Tổng thời lượng 7 ngày gần nhất: {report_highlights['weekly_total_minutes']} phút "
-                f"(Số lần tạm chặn ghi nhận: {report_highlights['blocked_total']})",
+                (
+                    f"• Tổng thời lượng 7 ngày gần nhất: {report_highlights['weekly_total_minutes']} phút "
+                    f"(Số lần tạm chặn ghi nhận: {report_highlights['blocked_total']})"
+                ),
                 f"• Chi tiết 7 ngày: {daily_text}",
                 f"• Top ứng dụng (Top 10): {apps_text}",
                 f"• Top trang web (Top 10): {domains_text}",
@@ -712,11 +718,19 @@ def show_transparency_window(
         app_bl_text = ", ".join(app_bl) if app_bl else "Không có ứng dụng nào bị chặn theo tên"
         if sha_count > 0:
             app_bl_text += f" (+{sha_count} chữ ký tệp SHA-256)"
-        dns_bl_text = ", ".join(dns_bl) if dns_bl else "Không có trang web nào trong danh sách giới hạn"
+        dns_bl_text = (
+            ", ".join(dns_bl) if dns_bl else "Không có trang web nào trong danh sách giới hạn"
+        )
         web = restrictions.get("web_filter") or {}
-        names = {"family_dns": "Cloudflare Families", "adult": "người lớn", "threats": "lừa đảo, mã độc",
-                 "gambling": "cờ bạc", "ai": "AI trên máy", "strict": "chỉ mở trang được duyệt",
-                 "auto_update": "cập nhật danh sách tự động"}
+        names = {
+            "family_dns": "Cloudflare Families",
+            "adult": "người lớn",
+            "threats": "lừa đảo, mã độc",
+            "gambling": "cờ bạc",
+            "ai": "AI trên máy",
+            "strict": "chỉ mở trang được duyệt",
+            "auto_update": "cập nhật danh sách tự động",
+        }
         enabled = [value for key, value in names.items() if web.get(key)]
         if enabled:
             dns_bl_text += "\nBảo vệ web · " + ", ".join(enabled)

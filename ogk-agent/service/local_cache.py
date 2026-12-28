@@ -4,12 +4,14 @@ PHỤ TRÁCH: Văn Quân - Giai đoạn 1 & Giai đoạn 2
 MỤC TIÊU: Lưu trữ chính sách (Policy) và hàng đợi sự kiện (Event Queue) vào SQLite cục bộ
           để đảm bảo Hoạt động ngoại tuyến (Offline Resilience) khi trẻ ngắt mạng Internet.
 """
+
+import json
 import os
 import sqlite3
-import json
 from contextlib import closing
 from datetime import datetime
-from typing import List, Dict, Any, Optional
+from typing import Any
+
 from service.config import LOCAL_DB_PATH
 
 
@@ -64,7 +66,7 @@ class LocalCacheDB:
     # ------------------------------------------------------------------
     # Chính sách (Policy) - Giai đoạn 1
     # ------------------------------------------------------------------
-    def save_policy(self, version: int, policy_dict: Dict[str, Any]):
+    def save_policy(self, version: int, policy_dict: dict[str, Any]):
         """Ghi đè bản sao chính sách mới nhất vào bảng `cached_policy`."""
         policy_json_str = json.dumps(policy_dict, ensure_ascii=False)
         with closing(self._connect()) as conn:
@@ -77,7 +79,7 @@ class LocalCacheDB:
             )
             conn.commit()
 
-    def load_policy(self) -> Optional[Dict[str, Any]]:
+    def load_policy(self) -> dict[str, Any] | None:
         """Đọc bản sao chính sách từ SQLite cục bộ khi Service khởi động."""
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT policy_json FROM cached_policy WHERE id = 1;").fetchone()
@@ -88,7 +90,7 @@ class LocalCacheDB:
     # ------------------------------------------------------------------
     # Hàng đợi sự kiện Offline - Giai đoạn 2
     # ------------------------------------------------------------------
-    def enqueue_event(self, event_dict: Dict[str, Any]):
+    def enqueue_event(self, event_dict: dict[str, Any]):
         """Đẩy một sự kiện mới vào hàng đợi `offline_events_queue`."""
         event_json_str = json.dumps(event_dict, ensure_ascii=False, default=str)
         created_at = datetime.now().isoformat(timespec="seconds")
@@ -99,7 +101,7 @@ class LocalCacheDB:
             )
             conn.commit()
 
-    def pop_pending_events(self, limit: int = 50) -> List[Dict[str, Any]]:
+    def pop_pending_events(self, limit: int = 50) -> list[dict[str, Any]]:
         """
         Lấy tối đa `limit` sự kiện đang chờ trong `offline_events_queue` (cũ nhất trước).
         Mỗi phần tử trả về có thêm khóa `"id"` là mã dòng trong hàng đợi.
@@ -112,7 +114,7 @@ class LocalCacheDB:
                 (int(limit),),
             ).fetchall()
 
-        events: List[Dict[str, Any]] = []
+        events: list[dict[str, Any]] = []
         for row_id, event_json_str in rows:
             try:
                 event = json.loads(event_json_str)
@@ -124,7 +126,7 @@ class LocalCacheDB:
             events.append(event)
         return events
 
-    def delete_events_by_ids(self, ids: List[int]):
+    def delete_events_by_ids(self, ids: list[int]):
         """Xóa các sự kiện đã được Server xác nhận nhận thành công (HTTP 200 OK)."""
         if not ids:
             return

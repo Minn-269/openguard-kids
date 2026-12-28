@@ -12,6 +12,7 @@ MỤC TIÊU: Bộ kiểm thử tự động 15 kịch bản chuẩn đề bài c
 Cách chạy (đứng từ thư mục gốc dự án openguard-kids):
     python tests/test_stage3_sync.py
 """
+
 import hashlib
 import json
 import os
@@ -45,10 +46,11 @@ except Exception:
 
 # Tạo thư mục tạm chung cho toàn bộ phiên test (cô lập DB khỏi file thật)
 _SESSION_TMP_DIR = tempfile.mkdtemp(prefix="ogk_stage3_")
-os.environ["OGK_DB_URL"] = f"sqlite:///{os.path.join(_SESSION_TMP_DIR, 'test_central.db').replace(os.sep, '/')}"
+os.environ["OGK_DB_URL"] = (
+    f"sqlite:///{os.path.join(_SESSION_TMP_DIR, 'test_central.db').replace(os.sep, '/')}"
+)
 os.environ["OGK_AGENT_DATA_DIR"] = os.path.join(_SESSION_TMP_DIR, "agent_data")
 
-import psutil  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
@@ -59,22 +61,22 @@ from shared.schemas import AgentEventItem, PolicyPayload  # noqa: E402
 _ORIG_CWD = os.getcwd()
 os.chdir(SERVER_DIR)
 try:
-    from main import app as server_app  # noqa: E402
-    from core.database import SessionLocal, engine as server_engine, init_db  # noqa: E402
-    from models.audit_log import AuditLog  # noqa: E402
-    from services.audit_service import record_audit_log  # noqa: E402
-    from api.policy import sign_policy_payload, verify_policy_signature  # noqa: E402
+    from api.policy import sign_policy_payload, verify_policy_signature
+    from core.database import SessionLocal, init_db
+    from core.database import engine as server_engine
+    from main import app as server_app
+    from models.audit_log import AuditLog
+    from services.audit_service import record_audit_log
 finally:
     os.chdir(_ORIG_CWD)
 
 # Import phía ogk-agent
-from service.local_cache import LocalCacheDB  # noqa: E402
-from service.screentime_counter import ScreenTimeCounter  # noqa: E402
 from service.app_controller import AppController  # noqa: E402
-from service.policy_enforcer import PolicyEnforcer  # noqa: E402
-from service.ipc_server import LocalIPCServer  # noqa: E402
 from service.dns_proxy import LocalDNSProxy  # noqa: E402
-from service.sync_client import AgentSyncClient  # noqa: E402
+from service.ipc_server import LocalIPCServer  # noqa: E402
+from service.local_cache import LocalCacheDB  # noqa: E402
+from service.policy_enforcer import PolicyEnforcer  # noqa: E402
+from service.screentime_counter import ScreenTimeCounter  # noqa: E402
 from tray_ui.ipc_client import TrayIPCClient  # noqa: E402
 
 init_db()
@@ -119,6 +121,7 @@ def run_test(name: str, func):
 def _register_and_login(username_prefix: str = "parent"):
     """Helper tạo tài khoản phụ huynh mới và trả về (username, jwt_token)."""
     from core.rate_limit import _request_history
+
     _request_history.clear()
 
     username = f"{username_prefix}_{uuid.uuid4().hex[:6]}"
@@ -136,6 +139,7 @@ def _register_and_login(username_prefix: str = "parent"):
 def _enroll_new_device(parent_token: str, child_name: str = "Bé Minh"):
     """Helper tạo mã ghép nối và ghép nối thiết bị mới, trả về (device_id, agent_token)."""
     from core.rate_limit import _request_history
+
     _request_history.clear()
 
     r_code = SERVER_CLIENT.post(
@@ -165,11 +169,17 @@ def _find_free_port(sock_type: int) -> int:
 # Kịch bản 1: Kiểm tra Hằng số & Pydantic Schemas chuẩn PDF GĐ3
 # ==============================================================================
 def test_01_constants_and_schemas():
-    check(constants.WARNING_THRESHOLDS_MINUTES == [10, 5, 1], "WARNING_THRESHOLDS_MINUTES == [10, 5, 1]")
+    check(
+        constants.WARNING_THRESHOLDS_MINUTES == [10, 5, 1],
+        "WARNING_THRESHOLDS_MINUTES == [10, 5, 1]",
+    )
     check(constants.GRACE_PERIOD_SECONDS == 60, "GRACE_PERIOD_SECONDS == 60")
     check(constants.IDLE_TIMEOUT_SECONDS == 300, "IDLE_TIMEOUT_SECONDS == 300")
     for domain in ("tongdai111.vn", "baovetreem.gov.vn", "moet.gov.vn", "hcmus.edu.vn"):
-        check(domain in constants.PERMANENT_ALLOWLIST_DOMAINS, f"PERMANENT_ALLOWLIST_DOMAINS chứa '{domain}'")
+        check(
+            domain in constants.PERMANENT_ALLOWLIST_DOMAINS,
+            f"PERMANENT_ALLOWLIST_DOMAINS chứa '{domain}'",
+        )
 
     policy = PolicyPayload(
         version=2,
@@ -200,7 +210,9 @@ def test_01_constants_and_schemas():
         )
     except ValidationError:
         missing_key_failed = True
-    check(missing_key_failed, "AgentEventItem bắt buộc có idempotency_key (thiếu -> ValidationError)")
+    check(
+        missing_key_failed, "AgentEventItem bắt buộc có idempotency_key (thiếu -> ValidationError)"
+    )
 
 
 # ==============================================================================
@@ -229,15 +241,26 @@ def test_02_domain_categories_200():
 
     all_domains = []
     for group_name, domains in categories.items():
-        check(isinstance(domains, list) and len(domains) > 0, f"Nhóm '{group_name}' có {len(domains)} tên miền")
+        check(
+            isinstance(domains, list) and len(domains) > 0,
+            f"Nhóm '{group_name}' có {len(domains)} tên miền",
+        )
         all_domains.extend(domains)
 
-    check(len(all_domains) >= 200, f"Tổng số tên miền đạt tối thiểu >= 200 (hiện tại: {len(all_domains)})")
-    check(len(set(all_domains)) == len(all_domains), "Không có tên miền nào bị trùng lặp giữa các nhóm")
+    check(
+        len(all_domains) >= 200,
+        f"Tổng số tên miền đạt tối thiểu >= 200 (hiện tại: {len(all_domains)})",
+    )
+    check(
+        len(set(all_domains)) == len(all_domains),
+        "Không có tên miền nào bị trùng lặp giữa các nhóm",
+    )
 
     sim_domains = categories["khong_phu_hop_mo_phong"]
     all_safe_sim = all(d.endswith(".example.com") for d in sim_domains)
-    check(all_safe_sim, "100% tên miền nhóm khong_phu_hop_mo_phong là giả lập an toàn (.example.com)")
+    check(
+        all_safe_sim, "100% tên miền nhóm khong_phu_hop_mo_phong là giả lập an toàn (.example.com)"
+    )
 
 
 # ==============================================================================
@@ -248,17 +271,26 @@ def test_03_idle_detection():
 
     # Giả lập người dùng vừa thao tác (idle = 10s <= 300s) -> đang active, được cộng giờ
     with patch.object(counter, "get_idle_seconds", return_value=10.0):
-        check(counter.is_user_session_active() is True, "Idle 10s <= 300s -> is_user_session_active() = True")
+        check(
+            counter.is_user_session_active() is True,
+            "Idle 10s <= 300s -> is_user_session_active() = True",
+        )
         counter._last_tick -= 15
         counter.tick()
         check(counter.used_seconds_today == 15, "Đang active -> tick() cộng 15 giây")
 
     # Giả lập người dùng không chạm chuột/phím quá 5 phút (idle = 350s > 300s) -> ngưng cộng giờ
     with patch.object(counter, "get_idle_seconds", return_value=350.0):
-        check(counter.is_user_session_active() is False, "Idle 350s > 300s -> is_user_session_active() = False")
+        check(
+            counter.is_user_session_active() is False,
+            "Idle 350s > 300s -> is_user_session_active() = False",
+        )
         counter._last_tick -= 20
         counter.tick()
-        check(counter.used_seconds_today == 15, "Đang Idle > 5p -> tick() KHÔNG cộng thêm giờ (giữ nguyên 15s)")
+        check(
+            counter.used_seconds_today == 15,
+            "Đang Idle > 5p -> tick() KHÔNG cộng thêm giờ (giữ nguyên 15s)",
+        )
 
 
 # ==============================================================================
@@ -266,7 +298,9 @@ def test_03_idle_detection():
 # ==============================================================================
 def test_04_clock_tampering_detection():
     cache = LocalCacheDB(os.path.join(_SESSION_TMP_DIR, "t04_cache.db"))
-    counter = ScreenTimeCounter(used_seconds_initial=0, dry_run=True, clock_tamper_threshold_seconds=120.0)
+    counter = ScreenTimeCounter(
+        used_seconds_initial=0, dry_run=True, clock_tamper_threshold_seconds=120.0
+    )
 
     class _NoopApp:
         def scan_and_enforce(self, **kwargs):
@@ -275,7 +309,10 @@ def test_04_clock_tampering_detection():
     enforcer = PolicyEnforcer(cache, counter, _NoopApp(), None, None)
 
     # Bình thường: không có tampering
-    check(counter.check_clock_tampering() is False, "Đồng hồ bình thường -> check_clock_tampering() = False")
+    check(
+        counter.check_clock_tampering() is False,
+        "Đồng hồ bình thường -> check_clock_tampering() = False",
+    )
 
     # Giả lập trẻ chỉnh lùi đồng hồ Windows 3600 giây (1 tiếng)
     counter._initial_offset += 3600.0
@@ -284,8 +321,14 @@ def test_04_clock_tampering_detection():
 
     events = cache.pop_pending_events()
     tamper_events = [e for e in events if e.get("event_type") == "CLOCK_TAMPERED"]
-    check(len(tamper_events) == 1, "PolicyEnforcer ghi nhận đúng 1 sự kiện CLOCK_TAMPERED khi phát hiện lùi giờ")
-    check(counter.check_clock_tampering() is False, "Sau khi cập nhật lại mốc offset, không báo trùng ở lần kế tiếp")
+    check(
+        len(tamper_events) == 1,
+        "PolicyEnforcer ghi nhận đúng 1 sự kiện CLOCK_TAMPERED khi phát hiện lùi giờ",
+    )
+    check(
+        counter.check_clock_tampering() is False,
+        "Sau khi cập nhật lại mốc offset, không báo trùng ở lần kế tiếp",
+    )
 
 
 # ==============================================================================
@@ -337,7 +380,10 @@ def test_06_policy_api_hmac_and_audit():
     )
     check(r_put.status_code == 200, "Phụ huynh cập nhật PUT /policy/{device_id} -> HTTP 200")
     pol_v2 = r_put.json()
-    check(pol_v2["version"] == pol_v1["version"] + 1, f"Tăng phiên bản Policy v{pol_v1['version']} -> v{pol_v2['version']}")
+    check(
+        pol_v2["version"] == pol_v1["version"] + 1,
+        f"Tăng phiên bản Policy v{pol_v1['version']} -> v{pol_v2['version']}",
+    )
     check(pol_v2["weekday_quota_minutes"] == 45, "Cập nhật weekday_quota_minutes = 45")
     check(verify_policy_signature(pol_v2) is True, "Chữ ký HMAC-SHA256 của Policy v2 hợp lệ")
 
@@ -349,8 +395,14 @@ def test_06_policy_api_hmac_and_audit():
             .first()
         )
         check(audit_row is not None, "Ghi nhận AuditLog action='UPDATE_POLICY'")
-        check(bool(audit_row.old_value) and '"weekday_quota_minutes":120' in audit_row.old_value, "AuditLog lưu đúng old_value")
-        check(bool(audit_row.new_value) and '"weekday_quota_minutes":45' in audit_row.new_value, "AuditLog lưu đúng new_value")
+        check(
+            bool(audit_row.old_value) and '"weekday_quota_minutes":120' in audit_row.old_value,
+            "AuditLog lưu đúng old_value",
+        )
+        check(
+            bool(audit_row.new_value) and '"weekday_quota_minutes":45' in audit_row.new_value,
+            "AuditLog lưu đúng new_value",
+        )
         check(bool(audit_row.ip_address), f"AuditLog lưu được ip_address='{audit_row.ip_address}'")
 
 
@@ -362,7 +414,9 @@ def test_07_policy_anti_idor():
     _, token_b = _register_and_login("parent_b")
     device_a_id, _ = _enroll_new_device(token_a, "Con của A")
 
-    r_get = SERVER_CLIENT.get(f"/policy/{device_a_id}", headers={"Authorization": f"Bearer {token_b}"})
+    r_get = SERVER_CLIENT.get(
+        f"/policy/{device_a_id}", headers={"Authorization": f"Bearer {token_b}"}
+    )
     check(r_get.status_code == 403, "Phụ huynh B đọc Policy thiết bị của A -> HTTP 403 Forbidden")
 
     r_put = SERVER_CLIENT.put(
@@ -377,6 +431,26 @@ def test_07_policy_anti_idor():
 # Kịch bản 8: PolicyEnforcer xác thực HMAC-SHA256 & từ chối chính sách bị giả mạo
 # ==============================================================================
 def test_08_policy_enforcer_hmac_integrity():
+    # So với chữ ký tính trước để phát hiện khi hai phía cùng đổi cách mã hóa JSON.
+    reference = {
+        "web_filter": {"gambling": True, "allowlist": ["hoc.example"]},
+        "version": 3,
+        "extra": {"lời_nhắn": "Học tốt"},
+    }
+    digest = "a6857026d885ed6ac391cfdc0bc17a0780d9172e08c2c5516b350c74b51770c3"
+    check(
+        sign_policy_payload(reference, "test-only") == digest,
+        "HMAC ổn định với UTF-8 và trường mở rộng",
+    )
+    check(
+        verify_policy_signature({**reference, "hmac_signature": digest}, "test-only"),
+        "Đọc được chữ ký mẫu",
+    )
+    check(
+        not verify_policy_signature({**reference, "hmac_signature": "sai dấu"}, "test-only"),
+        "Từ chối chữ ký không phải ASCII",
+    )
+
     cache = LocalCacheDB(os.path.join(_SESSION_TMP_DIR, "t08_cache.db"))
     counter = ScreenTimeCounter(dry_run=True)
     enforcer = PolicyEnforcer(cache, counter, None, None, None)
@@ -396,13 +470,22 @@ def test_08_policy_enforcer_hmac_integrity():
     }
     valid_policy["hmac_signature"] = sign_policy_payload(valid_policy)
 
-    check(enforcer.reload_policy(valid_policy) is True, "Chính sách có chữ ký HMAC hợp lệ -> reload_policy() = True")
+    check(
+        enforcer.reload_policy(valid_policy) is True,
+        "Chính sách có chữ ký HMAC hợp lệ -> reload_policy() = True",
+    )
     check(enforcer.current_policy["version"] == 3, "Đã áp dụng chính sách v3")
 
     # Giả mạo tăng hạn mức lên 999 phút mà không có khóa bí mật
     tampered = dict(valid_policy, weekday_quota_minutes=999, version=4)
-    check(enforcer.reload_policy(tampered) is False, "Chính sách bị sửa đổi trái phép -> reload_policy() = False")
-    check(enforcer.current_policy["weekday_quota_minutes"] == 60, "Giữ nguyên hạn mức 60 phút, không nạp bản giả mạo")
+    check(
+        enforcer.reload_policy(tampered) is False,
+        "Chính sách bị sửa đổi trái phép -> reload_policy() = False",
+    )
+    check(
+        enforcer.current_policy["weekday_quota_minutes"] == 60,
+        "Giữ nguyên hạn mức 60 phút, không nạp bản giả mạo",
+    )
 
     # Thiếu hoàn toàn hmac_signature
     unsigned = {k: v for k, v in valid_policy.items() if k != "hmac_signature"}
@@ -459,7 +542,10 @@ def test_09_warnings_and_grace_period():
         # Hết giờ -> bắt đầu thời gian ân hạn, CHƯA khóa máy ngay lập tức
         counter.used_seconds_today = 20 * 60
         enforcer.enforce_cycle()
-        check(enforcer.in_grace_period is True, "Hết giờ -> bật chế độ ân hạn để trẻ lưu bài (Ctrl + S)")
+        check(
+            enforcer.in_grace_period is True,
+            "Hết giờ -> bật chế độ ân hạn để trẻ lưu bài (Ctrl + S)",
+        )
         check(counter.lock_count == 0, "Trong thời gian ân hạn -> CHƯA gọi lock_workstation()")
 
         # Hết thời gian ân hạn -> gọi lock_workstation() và ghi sự kiện QUOTA_EXCEEDED
@@ -547,7 +633,10 @@ def test_11_sha256_renamed_exe_blocking():
             blacklist_sha256=[target_sha256],
         )
         time.sleep(0.3)
-        check(proc.poll() is not None, "AppController đã tự động đóng 'game_vui.exe' thông qua mã băm SHA-256")
+        check(
+            proc.poll() is not None,
+            "AppController đã tự động đóng 'game_vui.exe' thông qua mã băm SHA-256",
+        )
         check(
             any(exe == "game_vui.exe" and "SHA-256" in reason for exe, reason in blocked_events),
             "Callback ghi nhận đúng tên 'game_vui.exe' kèm lý do SHA-256",
@@ -600,15 +689,27 @@ def test_12_ipc_client_server_token_auth():
 
         res_status = client.send_ipc_command("GET_STATUS")
         check(res_status.get("ok") is True, "GET_STATUS với Local Token hợp lệ -> ok=True")
-        check(res_status.get("remaining_minutes") == 45, "GET_STATUS trả về đúng remaining_minutes = 45")
-        check(res_status.get("warning_thresholds") == [10, 5, 1], "GET_STATUS trả về đúng warning_thresholds = [10, 5, 1]")
+        check(
+            res_status.get("remaining_minutes") == 45,
+            "GET_STATUS trả về đúng remaining_minutes = 45",
+        )
+        check(
+            res_status.get("warning_thresholds") == [10, 5, 1],
+            "GET_STATUS trả về đúng warning_thresholds = [10, 5, 1]",
+        )
 
         res_trans = client.send_ipc_command("GET_TRANSPARENCY_INFO")
-        check(res_trans.get("ok") is True and "privacy_commitment" in res_trans, "GET_TRANSPARENCY_INFO trả về đủ thông tin minh bạch")
+        check(
+            res_trans.get("ok") is True and "privacy_commitment" in res_trans,
+            "GET_TRANSPARENCY_INFO trả về đủ thông tin minh bạch",
+        )
 
         res_fake = client.send_ipc_command("GET_STATUS", token_override="FAKE_INVALID_TOKEN")
         check(res_fake.get("ok") is False, "GET_STATUS với Token giả -> ok=False")
-        check(res_fake.get("error") == "Invalid IPC Token", "Trả về đúng thông báo lỗi 'Invalid IPC Token'")
+        check(
+            res_fake.get("error") == "Invalid IPC Token",
+            "Trả về đúng thông báo lỗi 'Invalid IPC Token'",
+        )
     finally:
         ipc_server.stop()
 
@@ -642,7 +743,10 @@ def test_13_anti_stalkerware_f5():
     ipc_server.last_tray_ping = time.monotonic() - 65.0
     with patch.object(counter, "get_idle_seconds", return_value=0.0):
         enforcer.enforce_cycle()
-    check(enforcer.enforcement_paused is True, "Tray UI mất nhịp tim > 30s -> enforcement_paused = True")
+    check(
+        enforcer.enforcement_paused is True,
+        "Tray UI mất nhịp tim > 30s -> enforcement_paused = True",
+    )
     check(len(scan_calls) == 0, "Service tạm dừng việc chặn app (Anti-Stalkerware F5)")
 
     # Tray UI gửi ping trở lại -> khôi phục thực thi bình thường
@@ -679,13 +783,12 @@ def test_14_heartbeat_sync_and_idempotency():
     }
     headers = {"X-Device-Id": str(device_id), "X-Agent-Token": agent_token}
     r1 = SERVER_CLIENT.post("/events/heartbeat", json=hb_body, headers=headers)
-    if r1.status_code == 200 and "TODO" in str(r1.json().get("message", "")):
-        raise SkipTest("ogk-server/api/events.py (Minh Nhật) chưa hoàn thiện POST /events/heartbeat")
-
     check(r1.status_code == 200, "POST /events/heartbeat lần 1 -> HTTP 200")
     data1 = r1.json()
-    check(data1.get("policy_updated") is True and data1.get("latest_policy") is not None,
-          "Lệch version Policy -> Server trả về policy_updated=True kèm latest_policy")
+    check(
+        data1.get("policy_updated") is True and data1.get("latest_policy") is not None,
+        "Lệch version Policy -> Server trả về policy_updated=True kèm latest_policy",
+    )
 
     # Gửi lại ĐÚNG gói tin có cùng idempotency_key (giả lập rớt mạng gửi bù lần 2)
     r2 = SERVER_CLIENT.post("/events/heartbeat", json=hb_body, headers=headers)
@@ -696,14 +799,20 @@ def test_14_heartbeat_sync_and_idempotency():
         headers={"Authorization": f"Bearer {parent_token}"},
     )
     items = r_list.json().get("items", []) if r_list.status_code == 200 else []
-    check(len(items) == 1, f"Chống trùng idempotency_key: chỉ lưu đúng 1 bản ghi (hiện có {len(items)})")
+    check(
+        len(items) == 1,
+        f"Chống trùng idempotency_key: chỉ lưu đúng 1 bản ghi (hiện có {len(items)})",
+    )
 
     # Kiểm tra nút "Xóa toàn bộ dữ liệu của con tôi" (DELETE /events/{device_id}/purge)
     r_purge = SERVER_CLIENT.delete(
         f"/events/{device_id}/purge",
         headers={"Authorization": f"Bearer {parent_token}"},
     )
-    check(r_purge.status_code in (200, 204), "DELETE /events/{device_id}/purge xóa sạch dữ liệu sự kiện của trẻ")
+    check(
+        r_purge.status_code in (200, 204),
+        "DELETE /events/{device_id}/purge xóa sạch dữ liệu sự kiện của trẻ",
+    )
 
 
 # ==============================================================================
@@ -714,13 +823,22 @@ def test_15_dns_safesearch_and_nt6_allowlist():
     # Thử đưa các tên miền miễn chặn vĩnh viễn NT6 vào danh sách đen
     proxy.update_blocklist(["tiktok.com", "tongdai111.vn", "hcmus.edu.vn", "moet.gov.vn"])
 
-    if proxy._is_domain_blocked("tongdai111.vn.") is True:
-        raise SkipTest("ogk-agent/service/dns_proxy.py (Minh Nhật) chưa bổ sung danh sách miễn chặn vĩnh viễn NT6 & SafeSearch")
-
-    check(proxy._is_domain_blocked("tongdai111.vn.") is False, "NT6: KHÔNG BAO GIỜ chặn tongdai111.vn dù nằm trong blacklist")
-    check(proxy._is_domain_blocked("hcmus.edu.vn.") is False, "NT6: KHÔNG BAO GIỜ chặn tên miền .edu.vn")
-    check(proxy._is_domain_blocked("moet.gov.vn.") is False, "NT6: KHÔNG BAO GIỜ chặn tên miền .gov.vn")
-    check(proxy._is_domain_blocked("tiktok.com.") is True, "Vẫn chặn bình thường tên miền giải trí tiktok.com")
+    check(
+        proxy._is_domain_blocked("tongdai111.vn.") is False,
+        "NT6: KHÔNG BAO GIỜ chặn tongdai111.vn dù nằm trong blacklist",
+    )
+    check(
+        proxy._is_domain_blocked("hcmus.edu.vn.") is False,
+        "NT6: KHÔNG BAO GIỜ chặn tên miền .edu.vn",
+    )
+    check(
+        proxy._is_domain_blocked("moet.gov.vn.") is False,
+        "NT6: KHÔNG BAO GIỜ chặn tên miền .gov.vn",
+    )
+    check(
+        proxy._is_domain_blocked("tiktok.com.") is True,
+        "Vẫn chặn bình thường tên miền giải trí tiktok.com",
+    )
 
     # Kiểm tra cưỡng chế Google SafeSearch (216.239.38.120)
     proxy.safe_search_enabled = True
@@ -728,33 +846,71 @@ def test_15_dns_safesearch_and_nt6_allowlist():
     time.sleep(0.3)
     try:
         from dnslib import DNSRecord
-        raw = DNSRecord.question("www.google.com", "A").send("127.0.0.1", proxy.listen_port, timeout=4.0)
+
+        raw = DNSRecord.question("www.google.com", "A").send(
+            "127.0.0.1", proxy.listen_port, timeout=4.0
+        )
         reply = DNSRecord.parse(raw)
         answers = [str(rr.rdata) for rr in reply.rr]
-        check("216.239.38.120" in answers, f"SafeSearch: www.google.com -> IP 216.239.38.120 (nhận: {answers})")
+        check(
+            "216.239.38.120" in answers,
+            f"SafeSearch: www.google.com -> IP 216.239.38.120 (nhận: {answers})",
+        )
     finally:
         proxy.stop()
 
 
 # ==============================================================================
 def main():
-    print(f"OpenGuard Kids — Bộ Kiểm Thử Tự Động 15 Kịch Bản Giai Đoạn 3 (DB tạm: {_SESSION_TMP_DIR})")
+    print(
+        f"OpenGuard Kids — Bộ Kiểm Thử Tự Động 15 Kịch Bản Giai Đoạn 3 (DB tạm: {_SESSION_TMP_DIR})"
+    )
     scenarios = [
         ("Test 01: Hằng số & Pydantic Schemas chuẩn PDF GĐ3", test_01_constants_and_schemas),
         ("Test 02: Danh mục 200 tên miền an toàn (6 nhóm)", test_02_domain_categories_200),
         ("Test 03: Phát hiện Idle > 5 phút (F1)", test_03_idle_detection),
-        ("Test 04: Phát hiện chỉnh lùi đồng hồ hệ thống (Clock Tampering)", test_04_clock_tampering_detection),
+        (
+            "Test 04: Phát hiện chỉnh lùi đồng hồ hệ thống (Clock Tampering)",
+            test_04_clock_tampering_detection,
+        ),
         ("Test 05: AuditLog lưu đủ IP, old_value & new_value (F4)", test_05_audit_log_ip_old_new),
-        ("Test 06: API Policy GET/PUT + Ký HMAC-SHA256 + AuditLog", test_06_policy_api_hmac_and_audit),
+        (
+            "Test 06: API Policy GET/PUT + Ký HMAC-SHA256 + AuditLog",
+            test_06_policy_api_hmac_and_audit,
+        ),
         ("Test 07: Chống lỗ hổng IDOR trên API Policy (F5)", test_07_policy_anti_idor),
-        ("Test 08: PolicyEnforcer xác thực HMAC & từ chối giả mạo", test_08_policy_enforcer_hmac_integrity),
-        ("Test 09: Cảnh báo mốc 10/5/1 phút & 60s ân hạn trước khi khóa", test_09_warnings_and_grace_period),
-        ("Test 10: Chính sách hết hạn sau 7 ngày (FAIL_OPEN_WITH_DEFAULT_QUOTA)", test_10_fail_open_after_7_days_offline),
-        ("Test 11: Chặn file .exe đổi tên bằng mã băm SHA-256 (F2)", test_11_sha256_renamed_exe_blocking),
-        ("Test 12: Giao tiếp TCP IPC (Local Token hợp lệ & Token giả)", test_12_ipc_client_server_token_auth),
-        ("Test 13: Chống lạm dụng F5 (dừng chặn khi Tray UI mất nhịp tim)", test_13_anti_stalkerware_f5),
-        ("Test 14: Heartbeat 60s, idempotency_key chống trùng & Purge (Minh Nhật)", test_14_heartbeat_sync_and_idempotency),
-        ("Test 15: DNS SafeSearch & Miễn chặn vĩnh viễn NT6 (Minh Nhật)", test_15_dns_safesearch_and_nt6_allowlist),
+        (
+            "Test 08: PolicyEnforcer xác thực HMAC & từ chối giả mạo",
+            test_08_policy_enforcer_hmac_integrity,
+        ),
+        (
+            "Test 09: Cảnh báo mốc 10/5/1 phút & 60s ân hạn trước khi khóa",
+            test_09_warnings_and_grace_period,
+        ),
+        (
+            "Test 10: Chính sách hết hạn sau 7 ngày (FAIL_OPEN_WITH_DEFAULT_QUOTA)",
+            test_10_fail_open_after_7_days_offline,
+        ),
+        (
+            "Test 11: Chặn file .exe đổi tên bằng mã băm SHA-256 (F2)",
+            test_11_sha256_renamed_exe_blocking,
+        ),
+        (
+            "Test 12: Giao tiếp TCP IPC (Local Token hợp lệ & Token giả)",
+            test_12_ipc_client_server_token_auth,
+        ),
+        (
+            "Test 13: Chống lạm dụng F5 (dừng chặn khi Tray UI mất nhịp tim)",
+            test_13_anti_stalkerware_f5,
+        ),
+        (
+            "Test 14: Heartbeat 60s, idempotency_key chống trùng & Purge (Minh Nhật)",
+            test_14_heartbeat_sync_and_idempotency,
+        ),
+        (
+            "Test 15: DNS SafeSearch & Miễn chặn vĩnh viễn NT6 (Minh Nhật)",
+            test_15_dns_safesearch_and_nt6_allowlist,
+        ),
     ]
 
     try:

@@ -1,6 +1,7 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON
+
 from core.database import Base
+from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, Integer, String
 
 
 class Device(Base):

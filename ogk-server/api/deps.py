@@ -8,19 +8,19 @@ MỤC TIÊU:
   - Định nghĩa đầy đủ hệ thống phân quyền RBAC 3 vai trò chuẩn F5 (`parent`, `child-view`, `admin`)
     và tiện ích chống IDOR (`ensure_device_access`).
 """
-from dataclasses import dataclass
-import hmac
-from typing import Callable, Optional, Tuple
-from urllib.parse import urlparse
 
-from fastapi import Cookie, Depends, Header, HTTPException, Request, status
-from sqlalchemy.orm import Session
+import hmac
+from collections.abc import Callable
+from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from core.config import settings
 from core.database import get_db
 from core.security import decode_parent_jwt, verify_password
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from models.device import Device
 from models.parent import Parent
+from sqlalchemy.orm import Session
 
 # 3 vai trò phân quyền chuẩn theo PDF (F5 - Trang 9)
 ROLE_PARENT = "parent"
@@ -38,10 +38,10 @@ class AuthPrincipal:
 
     role: str
     username: str
-    parent: Optional[Parent] = None
-    device: Optional[Device] = None
-    device_id: Optional[int] = None
-    jti: Optional[str] = None
+    parent: Parent | None = None
+    device: Device | None = None
+    device_id: int | None = None
+    jti: str | None = None
 
     @property
     def is_admin(self) -> bool:
@@ -64,7 +64,7 @@ class AuthPrincipal:
         return f"ChildView:{self.device_id}"
 
 
-def _clean_optional_str(value: object) -> Optional[str]:
+def _clean_optional_str(value: object) -> str | None:
     """
     Chỉ chấp nhận giá trị kiểu `str` thực sự (bỏ qua đối tượng `Header`/`Cookie` mặc định
     khi một hàm dependency được gọi trực tiếp như hàm Python thường).
@@ -75,7 +75,7 @@ def _clean_optional_str(value: object) -> Optional[str]:
     return None
 
 
-def resolve_parent_role(parent: Parent, token_role: Optional[str] = None) -> str:
+def resolve_parent_role(parent: Parent, token_role: str | None = None) -> str:
     """
     Xác định vai trò (`admin` hoặc `parent`) của tài khoản phụ huynh:
       1. Ưu tiên cột `parent.role` nếu mô hình DB đã được mở rộng.
@@ -97,9 +97,9 @@ def resolve_parent_role(parent: Parent, token_role: Optional[str] = None) -> str
 
 
 def extract_token_and_source(
-    authorization: Optional[str],
-    access_token: Optional[str],
-) -> Tuple[Optional[str], bool]:
+    authorization: str | None,
+    access_token: str | None,
+) -> tuple[str | None, bool]:
     """
     Trích xuất chuỗi JWT từ Header `Authorization: Bearer <token>` hoặc Cookie `access_token`.
     Trả về `(token, used_cookie)`:
@@ -136,10 +136,10 @@ def _is_same_origin_header(origin_value: str, request: Request) -> bool:
 
 
 def verify_csrf_protection(
-    request: Optional[Request],
-    csrf_cookie: Optional[str] = None,
-    csrf_header: Optional[str] = None,
-    requested_with: Optional[str] = None,
+    request: Request | None,
+    csrf_cookie: str | None = None,
+    csrf_header: str | None = None,
+    requested_with: str | None = None,
     allow_same_origin_fetch_metadata: bool = False,
 ) -> None:
     """
@@ -206,11 +206,11 @@ def verify_csrf_protection(
 
 def get_current_parent(
     request: Request = None,
-    authorization: Optional[str] = Header(default=None),
-    access_token: Optional[str] = Cookie(default=None),
-    ogk_csrf_token: Optional[str] = Cookie(default=None),
-    x_csrf_token: Optional[str] = Header(default=None),
-    x_requested_with: Optional[str] = Header(default=None),
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Cookie(default=None),
+    ogk_csrf_token: str | None = Cookie(default=None),
+    x_csrf_token: str | None = Header(default=None),
+    x_requested_with: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> Parent:
     """
@@ -260,8 +260,8 @@ def get_current_parent(
         raise credential_error
 
     # Gắn siêu dữ liệu phiên lên đối tượng Parent trong phạm vi request hiện tại
-    setattr(parent, "_auth_role", resolve_parent_role(parent, token_role))
-    setattr(parent, "_token_jti", payload.get("jti"))
+    parent._auth_role = resolve_parent_role(parent, token_role)
+    parent._token_jti = payload.get("jti")
     return parent
 
 
@@ -294,13 +294,13 @@ def get_authenticated_device(
 
 def get_current_principal(
     request: Request = None,
-    authorization: Optional[str] = Header(default=None),
-    access_token: Optional[str] = Cookie(default=None),
-    ogk_csrf_token: Optional[str] = Cookie(default=None),
-    x_csrf_token: Optional[str] = Header(default=None),
-    x_requested_with: Optional[str] = Header(default=None),
-    x_agent_token: Optional[str] = Header(default=None),
-    x_device_id: Optional[int] = Header(default=None),
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Cookie(default=None),
+    ogk_csrf_token: str | None = Cookie(default=None),
+    x_csrf_token: str | None = Header(default=None),
+    x_requested_with: str | None = Header(default=None),
+    x_agent_token: str | None = Header(default=None),
+    x_device_id: int | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> AuthPrincipal:
     """

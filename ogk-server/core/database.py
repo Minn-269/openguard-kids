@@ -2,8 +2,10 @@
 PHỤ TRÁCH: Văn Quân - Giai đoạn 1
 MỤC TIÊU: Thiết lập kết nối SQLAlchemy với SQLite và kích hoạt chế độ WAL (Write-Ahead Logging).
 """
+
 from sqlalchemy import create_engine, event
-from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy.orm import declarative_base, sessionmaker
+
 from core.config import settings
 
 engine = create_engine(
@@ -37,12 +39,12 @@ def get_db():
 
 def init_db():
     """Khởi tạo tất cả các bảng trong cơ sở dữ liệu trung tâm nếu chưa tồn tại."""
-    import models.parent  # noqa: F401
-    import models.device  # noqa: F401
+    import models.access_request
+    import models.audit_log
+    import models.device
+    import models.event
+    import models.parent
     import models.policy  # noqa: F401
-    import models.event  # noqa: F401
-    import models.access_request  # noqa: F401
-    import models.audit_log  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     # create_all only creates missing tables. Upgrade existing SQLite installations too.
@@ -50,8 +52,12 @@ def init_db():
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         columns = conn.exec_driver_sql("PRAGMA table_info(policies)")
         if "web_filter_json" not in {row[1] for row in columns}:
-            conn.exec_driver_sql("ALTER TABLE policies ADD COLUMN web_filter_json JSON DEFAULT '{}'")
+            conn.exec_driver_sql(
+                "ALTER TABLE policies ADD COLUMN web_filter_json JSON DEFAULT '{}'"
+            )
         columns = conn.exec_driver_sql("PRAGMA table_info(devices)")
         if "feed_status_json" not in {row[1] for row in columns}:
             conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN feed_status_json JSON")
-    print("[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trong SQLite trung tâm (chế độ WAL đã bật).")
+    print(
+        "[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trong SQLite trung tâm (chế độ WAL đã bật)."
+    )

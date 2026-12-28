@@ -1,0 +1,1207 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Máy tính của con · OpenGuard Kids</title>
+    <link rel="icon" href="/static/img/mark.svg?v=2" type="image/svg+xml">
+    <link rel="preload" href="/static/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/fonts/inter-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
+    <script>
+        try {
+            if (localStorage.getItem("ogk_child_theme") === "dark") {
+                document.documentElement.dataset.theme = "dark";
+            }
+        } catch {}
+    </script>
+    <link rel="stylesheet" href="/static/css/mobile.css?v=6">
+    <style>
+        body.child-page {
+            min-height: 100vh;
+            padding: 0 0 48px !important;
+            background: var(--bg);
+            color: var(--text);
+        }
+        .child-topbar {
+            position: sticky;
+            top: 0;
+            z-index: 40;
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            backdrop-filter: blur(12px);
+        }
+        .child-topbar-inner {
+            max-width: 920px;
+            margin: 0 auto;
+            padding: 12px 20px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .child-role-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: rgba(15, 118, 110, 0.1);
+            color: #0f766e;
+            border: 1px solid rgba(15, 118, 110, 0.22);
+        }
+        [data-theme="dark"] .child-role-pill {
+            background: rgba(45, 212, 191, 0.14);
+            color: #5eead4;
+            border-color: rgba(45, 212, 191, 0.28);
+        }
+        .child-shell {
+            max-width: 920px;
+            margin: 0 auto;
+            padding: 24px 20px;
+        }
+        .child-grid-2 {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 16px;
+        }
+        @media (min-width: 720px) {
+            .child-grid-2 {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+        .child-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 20px;
+            margin-bottom: 16px;
+        }
+        .child-grid-2 > .child-card {
+            margin-bottom: 0;
+        }
+        .child-quota-hero {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+        }
+        .child-big-num {
+            font-size: 36px;
+            font-weight: 800;
+            letter-spacing: -0.03em;
+            line-height: 1.1;
+            font-variant-numeric: tabular-nums;
+            color: #0f766e;
+        }
+        [data-theme="dark"] .child-big-num {
+            color: #2dd4bf;
+        }
+        .child-progress {
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            background: var(--surface-subtle, #eef2f3);
+            overflow: hidden;
+        }
+        .child-progress-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: #0f766e;
+            transition: width 260ms ease, background-color 220ms ease;
+        }
+        .child-tabs {
+            display: inline-flex;
+            padding: 3px;
+            background: var(--surface-subtle, #eef2f3);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            gap: 2px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+        .child-tab-btn {
+            border: none;
+            background: transparent;
+            color: var(--muted);
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            padding: 8px 14px;
+            border-radius: 7px;
+            cursor: pointer;
+            transition: all 150ms ease;
+        }
+        .child-tab-btn.active {
+            background: var(--surface);
+            color: #0f766e;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+        }
+        [data-theme="dark"] .child-tab-btn.active {
+            color: #2dd4bf;
+        }
+        .quick-chip-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 12px;
+        }
+        .quick-chip {
+            border: 1px solid var(--border);
+            background: var(--surface);
+            color: var(--text);
+            border-radius: 999px;
+            padding: 5px 11px;
+            font-size: 12px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            cursor: pointer;
+            transition: border-color 150ms ease, background-color 150ms ease;
+        }
+        .quick-chip:hover {
+            border-color: #0f766e;
+            background: rgba(15, 118, 110, 0.06);
+        }
+        .sim-result {
+            margin-top: 12px;
+            padding: 13px 15px;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            font-size: 13.5px;
+            display: none;
+        }
+        .sim-result.show { display: block; }
+        .sim-result.allowed {
+            background: rgba(5, 150, 105, 0.08);
+            border-color: rgba(5, 150, 105, 0.28);
+            color: #065f46;
+        }
+        .sim-result.blocked {
+            background: rgba(225, 29, 72, 0.08);
+            border-color: rgba(225, 29, 72, 0.28);
+            color: #9f1239;
+        }
+        [data-theme="dark"] .sim-result.allowed { color: #6ee7b7; }
+        [data-theme="dark"] .sim-result.blocked { color: #fda4af; }
+        .ws-log-box {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.6;
+            max-height: 280px;
+            overflow-y: auto;
+            background: var(--surface-subtle, #f2f5f6);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 12px;
+        }
+        .ws-log-line {
+            padding: 5px 0;
+            border-bottom: 1px solid var(--border);
+            word-break: break-word;
+        }
+        .ws-log-line:last-child { border-bottom: none; }
+        .parent-toast {
+            display: none;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 16px;
+            border-radius: 12px;
+            margin-bottom: 16px;
+            border: 1px solid rgba(15, 118, 110, 0.3);
+            background: rgba(15, 118, 110, 0.08);
+            font-size: 13.5px;
+        }
+        .parent-toast.show { display: flex; }
+        .parent-toast.warn {
+            border-color: rgba(217, 119, 6, 0.32);
+            background: rgba(217, 119, 6, 0.09);
+        }
+        .parent-toast.danger {
+            border-color: rgba(225, 29, 72, 0.3);
+            background: rgba(225, 29, 72, 0.08);
+        }
+        /* Emergency Lock Overlay (Minh bạch NT1 + NT3 + NT6) */
+        .lock-overlay {
+            position: fixed;
+            inset: 0;
+            z-index: 200;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: rgba(10, 15, 18, 0.78);
+            backdrop-filter: blur(10px);
+        }
+        .lock-overlay.show { display: flex; }
+        .lock-modal {
+            width: 100%;
+            max-width: 460px;
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 18px;
+            padding: 28px 24px;
+            text-align: center;
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+        }
+        .lock-icon-ring {
+            width: 56px;
+            height: 56px;
+            border-radius: 16px;
+            margin: 0 auto 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(225, 29, 72, 0.12);
+            color: #e11d48;
+        }
+        .inline-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid var(--border);
+            background: var(--surface);
+        }
+        .inline-badge.online {
+            background: rgba(5, 150, 105, 0.1);
+            border-color: rgba(5, 150, 105, 0.28);
+            color: #059669;
+        }
+        .inline-badge.locked {
+            background: rgba(225, 29, 72, 0.1);
+            border-color: rgba(225, 29, 72, 0.28);
+            color: #e11d48;
+        }
+        .nt5-list-row {
+            padding: 10px 0;
+            border-bottom: 1px solid var(--border);
+            font-size: 13px;
+        }
+        .nt5-list-row:last-child { border-bottom: none; }
+        .chip-tag {
+            display: inline-block;
+            font-size: 11.5px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            padding: 3px 8px;
+            border-radius: 6px;
+            background: var(--surface-subtle, #eef2f3);
+            border: 1px solid var(--border);
+            margin: 3px 4px 3px 0;
+        }
+        body.child-page select.form-select {
+            display: inline-block;
+            width: 100%;
+            height: 42px;
+            min-height: 42px;
+            padding: 0 36px 0 12px;
+            line-height: 40px;
+            white-space: nowrap;
+            overflow: hidden;
+            appearance: none;
+            -webkit-appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364747a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 12px center;
+            background-size: 15px 15px;
+        }
+    </style>
+</head>
+<body class="child-page">
+    <!-- Thanh trạng thái công khai trên máy trẻ (Nguyên tắc NT1) -->
+    <header class="child-topbar">
+        <div class="child-topbar-inner">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span class="brand-mark" aria-hidden="true"></span>
+                <strong style="font-size: 15px; letter-spacing: -0.02em;">OpenGuard Kids</strong>
+                <span class="child-role-pill">Máy tính của con (Agent Simulator)</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span id="wsStatusPill" class="inline-badge">Chưa kết nối</span>
+                <span id="policyVerPill" class="inline-badge" style="display: none;">v1</span>
+                <button type="button" class="btn btn-outline btn-sm" id="switchDeviceBtn" style="display: none; min-height: 34px; width: auto;" onclick="disconnectChildSession()">
+                    Đổi máy
+                </button>
+                <button type="button" class="btn-icon-toggle" style="width: 34px; height: 34px;" onclick="toggleChildTheme()" title="Đổi sáng/tối" aria-label="Đổi sáng tối">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="child-shell">
+        <!-- Banner thông báo thời gian thực từ Phụ huynh -->
+        <div id="parentToast" class="parent-toast" role="status" aria-live="polite">
+            <div id="parentToastText"></div>
+            <button type="button" class="btn btn-ghost btn-sm" style="width: auto; min-height: 28px; padding: 0 8px;" onclick="hideToast()">Đóng</button>
+        </div>
+
+        <!-- MÀN HÌNH 1: KẾT NỐI / GHÉP ĐÔI THIẾT BỊ TRẺ -->
+        <section id="connectPanel">
+            <div style="margin-bottom: 20px;">
+                <h1 style="font-size: 24px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 4px;">
+                    Mô phỏng Máy Con kết nối thật với OGK-Server
+                </h1>
+                <p style="font-size: 14px; color: var(--muted);">
+                    Mở cửa sổ này song song với cửa sổ <strong>Quản lý (Phụ huynh)</strong> để kiểm thử Khóa máy, Thưởng +15 phút, Xin thêm giờ (NT3) và đồng bộ chính sách thời gian thực (&lt; 5 giây).
+                </p>
+            </div>
+
+            <div class="child-grid-2">
+                <!-- Cách 1: Kết nối nhanh Bé Minh #1 -->
+                <div class="child-card" style="display: flex; flex-direction: column; justify-content: space-between; gap: 16px;">
+                    <div>
+                        <div class="child-role-pill" style="margin-bottom: 10px;">Nhanh nhất · 1 chạm</div>
+                        <h2 style="font-size: 17px; font-weight: 700; margin-bottom: 6px;">Kết nối làm Bé Minh (#1)</h2>
+                        <p style="font-size: 13.5px; color: var(--muted); line-height: 1.55;">
+                            Tự động làm mới Access Token 15 phút (<code>/enroll/refresh</code>) cho thiết bị mẫu <strong>Laptop-HocTap-Win11</strong>, mở kênh WebSocket thật và chuyển trạng thái trên Dashboard phụ huynh sang <strong>Online</strong>.
+                        </p>
+                    </div>
+                    <button type="button" id="btnConnectMinh" class="btn btn-primary" onclick="connectDemoMinh()">
+                        Kết nối ngay làm Bé Minh (#1)
+                    </button>
+                </div>
+
+                <!-- Cách 2: Ghép nối mã 8 ký tự mới -->
+                <div class="child-card">
+                    <div class="inline-badge" style="margin-bottom: 10px;">Test ghép nối thật (F4/F5)</div>
+                    <h2 style="font-size: 17px; font-weight: 700; margin-bottom: 6px;">Ghép nối bằng mã 8 ký tự</h2>
+                    <p style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
+                        Lấy mã 8 ký tự từ cửa sổ Quản lý (VD: mã của <strong>Bé An</strong> hoặc bấm <em>+ Thêm máy của con</em>) rồi nhập vào đây.
+                    </p>
+                    <form onsubmit="enrollWithCode(event)">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label class="form-label" for="enrollCodeInput">Mã ghép nối 8 ký tự</label>
+                            <input type="text" id="enrollCodeInput" class="form-input" placeholder="VD: XX88GTT8" maxlength="12" style="text-transform: uppercase; font-family: monospace; letter-spacing: 0.08em;" required>
+                        </div>
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label class="form-label" for="enrollHostInput">Tên máy tính của con</label>
+                            <input type="text" id="enrollHostInput" class="form-input" value="Chrome-Child-Win11" required>
+                        </div>
+                        <button type="submit" id="btnEnrollCode" class="btn btn-outline">
+                            Ghép nối &amp; Kết nối WebSocket
+                        </button>
+                    </form>
+                </div>
+            </div>
+            <p id="connectError" style="margin-top: 12px; font-size: 13.5px; font-weight: 600; color: #e11d48;"></p>
+        </section>
+
+        <!-- MÀN HÌNH 2: GIAO DIỆN MÁY CON ĐANG HOẠT ĐỘNG -->
+        <section id="activeChildPanel" style="display: none;">
+            <!-- Khối trạng thái hạn mức hôm nay -->
+            <div class="child-card">
+                <div class="child-quota-hero">
+                    <div>
+                        <div style="font-size: 12.5px; color: var(--muted); margin-bottom: 4px;">
+                            Đang đồng hành cùng <strong id="childNameTitle" style="color: var(--text);">Bé Minh</strong> · <span id="deviceNameTitle">Laptop-HocTap-Win11</span>
+                        </div>
+                        <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;">
+                            <span id="remainBigNum" class="child-big-num">--</span>
+                            <span style="font-size: 14px; font-weight: 600; color: var(--muted);">phút còn lại hôm nay</span>
+                            <span id="childBonusPill" class="child-role-pill" style="display: none;">+0p thưởng</span>
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-outline btn-sm" style="width: auto;" onclick="simulateUsageMinute()">
+                            +1 phút sử dụng (Gửi Heartbeat)
+                        </button>
+                        <button type="button" class="btn btn-outline btn-sm" style="width: auto;" onclick="syncPolicyNow()">
+                            Đồng bộ quy tắc
+                        </button>
+                    </div>
+                </div>
+                <div class="child-progress">
+                    <div id="childProgressFill" class="child-progress-fill" style="width: 0%;"></div>
+                </div>
+                <div style="display: flex; justify-content: space-between; margin-top: 8px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; gap: 8px;">
+                    <span>Đã dùng: <strong id="childUsedText" style="color: var(--text);">0</strong> / <strong id="childTotalQuotaText" style="color: var(--text);">0</strong> phút</span>
+                    <span>Trạng thái máy: <strong id="childLockStateText" style="color: #059669;">Đang mở bình thường</strong></span>
+                </div>
+            </div>
+
+            <!-- Thanh chuyển 3 tab chức năng phía máy con -->
+            <div class="child-tabs" role="tablist">
+                <button type="button" class="child-tab-btn active" data-tab="sim" onclick="switchChildTab('sim', this)">Thử Web/App &amp; Xin thêm giờ (NT3)</button>
+                <button type="button" class="child-tab-btn" data-tab="nt5" onclick="switchChildTab('nt5', this)">Minh bạch của con (NT5)</button>
+                <button type="button" class="child-tab-btn" data-tab="ws" onclick="switchChildTab('ws', this)">Nhật ký WebSocket (<span id="wsEventCount">0</span>)</button>
+            </div>
+
+            <!-- TAB 1: THỬ TRUY CẬP + GỬI YÊU CẦU NT3 -->
+            <div id="tabPane-sim" class="child-grid-2">
+                <!-- Cột trái: Thử mở trang web / ứng dụng theo chính sách thật -->
+                <div class="child-card">
+                    <h2 style="font-size: 16px; font-weight: 700; margin-bottom: 4px;">Thử mở Website hoặc Ứng dụng</h2>
+                    <p style="font-size: 13px; color: var(--muted); margin-bottom: 12px;">
+                        Kiểm tra trực tiếp theo chính sách bố mẹ vừa lưu và gửi sự kiện thật về Server (cập nhật Top 10 &amp; biểu đồ).
+                    </p>
+                    <div class="quick-chip-row">
+                        <button type="button" class="quick-chip" onclick="testTarget('hcmus.edu.vn')">hcmus.edu.vn</button>
+                        <button type="button" class="quick-chip" onclick="testTarget('tongdai111.vn')">tongdai111.vn (NT6)</button>
+                        <button type="button" class="quick-chip" onclick="testTarget('tiktok.com')">tiktok.com</button>
+                        <button type="button" class="quick-chip" onclick="testTarget('facebook.com')">facebook.com</button>
+                        <button type="button" class="quick-chip" onclick="testTarget('valorant.exe')">valorant.exe</button>
+                        <button type="button" class="quick-chip" onclick="testTarget('code.exe')">code.exe</button>
+                    </div>
+                    <form onsubmit="event.preventDefault(); testTarget(document.getElementById('simTargetInput').value);">
+                        <div style="display: flex; gap: 8px;">
+                            <input type="text" id="simTargetInput" class="form-input" placeholder="Nhập tên miền (VD: tiktok.com) hoặc .exe">
+                            <button type="submit" class="btn btn-primary btn-sm" style="width: auto; white-space: nowrap;">Mở thử</button>
+                        </div>
+                    </form>
+                    <div id="simResultBox" class="sim-result"></div>
+                </div>
+
+                <!-- Cột phải: Gửi yêu cầu NT3 lên bố mẹ -->
+                <div class="child-card">
+                    <h2 style="font-size: 16px; font-weight: 700; margin-bottom: 4px;">Gửi yêu cầu tới Bố/Mẹ (NT3)</h2>
+                    <p style="font-size: 13px; color: var(--muted); margin-bottom: 12px;">
+                        Gửi thẳng tới mục <strong>Yêu cầu từ con</strong> bên cửa sổ Quản lý; phản hồi của bố mẹ sẽ hiện lại tại đây ngay lập tức.
+                    </p>
+                    <form id="childRequestForm" onsubmit="submitChildRequest(event)">
+                        <div class="form-group" style="margin-bottom: 10px;">
+                            <label class="form-label" for="reqTypeSelect">Loại yêu cầu</label>
+                            <select id="reqTypeSelect" class="form-select" onchange="toggleReqFields()">
+                                <option value="MORE_TIME">Xin thêm thời gian sử dụng</option>
+                                <option value="UNLOCK_TARGET">Em nghĩ trang web / ứng dụng bị chặn nhầm</option>
+                            </select>
+                        </div>
+                        <div id="reqMinutesGroup" class="form-group" style="margin-bottom: 10px;">
+                            <label class="form-label" for="reqMinutesInput">Số phút xin thêm</label>
+                            <select id="reqMinutesInput" class="form-select">
+                                <option value="15">+15 phút</option>
+                                <option value="30">+30 phút</option>
+                                <option value="45">+45 phút</option>
+                            </select>
+                        </div>
+                        <div id="reqTargetGroup" class="form-group" style="margin-bottom: 10px; display: none;">
+                            <label class="form-label" for="reqTargetInput">Tên miền hoặc ứng dụng cần xin mở</label>
+                            <input type="text" id="reqTargetInput" class="form-input" placeholder="VD: wikipedia.org hoặc tiktok.com">
+                        </div>
+                        <div class="form-group" style="margin-bottom: 12px;">
+                            <label class="form-label" for="reqReasonInput">Lời nhắn gửi bố mẹ</label>
+                            <input type="text" id="reqReasonInput" class="form-input" placeholder="VD: Con cần thêm 15 phút làm nốt bài tập Toán trên OLM ạ" required>
+                        </div>
+                        <button type="submit" id="btnSendReq" class="btn btn-primary">
+                            Gửi yêu cầu lên Bố/Mẹ
+                        </button>
+                    </form>
+                    <p id="reqSubmitMsg" style="margin-top: 10px; font-size: 13px; font-weight: 500;"></p>
+                </div>
+            </div>
+
+            <!-- TAB 2: MINH BẠCH NT5 (CHILD-VIEW) -->
+            <div id="tabPane-nt5" style="display: none;">
+                <div class="child-grid-2">
+                    <div class="child-card">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                            <h2 style="font-size: 16px; font-weight: 700;">Quy tắc đang áp dụng (NT1 &amp; NT4)</h2>
+                            <button type="button" class="btn btn-outline btn-sm" style="width: auto; min-height: 30px;" onclick="loadNt5Data()">Làm mới</button>
+                        </div>
+                        <div id="nt5RulesBox" style="font-size: 13px; color: var(--muted);">Đang tải...</div>
+                    </div>
+                    <div class="child-card">
+                        <h2 style="font-size: 16px; font-weight: 700; margin-bottom: 10px;">Nhật ký thay đổi của Bố/Mẹ (NT5)</h2>
+                        <div id="nt5AuditBox" style="font-size: 13px; color: var(--muted);">Đang tải...</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 3: NHẬT KÝ WEBSOCKET THỜI GIAN THỰC -->
+            <div id="tabPane-ws" style="display: none;">
+                <div class="child-card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                        <div>
+                            <h2 style="font-size: 16px; font-weight: 700;">Luồng lệnh WebSocket thời gian thực (&lt; 5s)</h2>
+                            <p style="font-size: 12.5px; color: var(--muted);">Mọi lệnh đẩy từ cửa sổ Quản lý đều hiển thị ngay tại đây kèm mốc thời gian mili-giây.</p>
+                        </div>
+                        <button type="button" class="btn btn-outline btn-sm" style="width: auto; min-height: 30px;" onclick="clearWsLog()">Xóa màn hình log</button>
+                    </div>
+                    <div id="wsLogBox" class="ws-log-box"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Màn hình Khóa khẩn cấp toàn trang (khi Bố/Mẹ bấm Khóa máy ngay) -->
+    <div id="lockOverlay" class="lock-overlay" role="dialog" aria-modal="true" aria-labelledby="lockOverlayTitle">
+        <div class="lock-modal">
+            <div class="lock-icon-ring" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                </svg>
+            </div>
+            <h2 id="lockOverlayTitle" style="font-size: 20px; font-weight: 800; margin-bottom: 8px;">
+                Máy tính đang tạm nghỉ
+            </h2>
+            <p id="lockOverlayReason" style="font-size: 14px; color: var(--muted); line-height: 1.55; margin-bottom: 18px;">
+                Phụ huynh đã kích hoạt khóa khẩn cấp từ xa. Hãy nghỉ mắt một chút nhé!
+            </p>
+            <div style="text-align: left; background: var(--surface-subtle, #f4f6f7); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px;">
+                <label class="form-label" for="lockReasonInput" style="font-size: 12.5px;">Cần thêm thời gian học? Nhắn cho Bố/Mẹ ngay (NT3):</label>
+                <div style="display: flex; gap: 8px; margin-top: 6px;">
+                    <input type="text" id="lockReasonInput" class="form-input" placeholder="VD: Bố mẹ mở giúp con nộp bài với ạ" style="min-height: 38px;">
+                    <button type="button" class="btn btn-primary btn-sm" style="width: auto; white-space: nowrap;" onclick="sendQuickUnlockRequestFromLock()">Gửi</button>
+                </div>
+                <p id="lockReqStatus" style="font-size: 12px; margin-top: 6px; color: #0f766e;"></p>
+            </div>
+            <p style="font-size: 12px; color: var(--muted);">
+                Nguyên tắc NT6: Tổng đài Quốc gia bảo vệ trẻ em <strong>111</strong> (<code>tongdai111.vn</code>) luôn miễn chặn.
+            </p>
+        </div>
+    </div>
+
+<script>
+const STORAGE_KEY = "ogk_child_session_v1";
+const PERMANENT_ALLOWLIST = ["tongdai111.vn", "baovetreem.gov.vn", "moet.gov.vn", "hcmus.edu.vn"];
+
+let childSession = null;
+let currentPolicy = null;
+let usedMinutesToday = 42;
+let wsConn = null;
+let wsReconnectTimer = null;
+let heartbeatTimer = null;
+let wsLogCount = 0;
+
+function toggleChildTheme() {
+    const isDark = document.documentElement.dataset.theme === "dark";
+    document.documentElement.dataset.theme = isDark ? "light" : "dark";
+    try { localStorage.setItem("ogk_child_theme", isDark ? "light" : "dark"); } catch {}
+}
+
+function escapeHtml(val) {
+    return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function nowMsStr() {
+    const d = new Date();
+    const pad = (n, w = 2) => String(n).padStart(w, "0");
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+}
+
+function appendWsLog(tag, detail) {
+    wsLogCount += 1;
+    const cnt = document.getElementById("wsEventCount");
+    if (cnt) cnt.textContent = String(wsLogCount);
+    const box = document.getElementById("wsLogBox");
+    if (!box) return;
+    const row = document.createElement("div");
+    row.className = "ws-log-line";
+    row.innerHTML = `<span style="color: var(--muted);">[${nowMsStr()}]</span> <strong style="color: #0f766e;">${escapeHtml(tag)}</strong> — ${escapeHtml(detail)}`;
+    box.prepend(row);
+}
+
+function clearWsLog() {
+    wsLogCount = 0;
+    document.getElementById("wsEventCount").textContent = "0";
+    document.getElementById("wsLogBox").innerHTML = "";
+}
+
+function showToast(message, tone = "info") {
+    const el = document.getElementById("parentToast");
+    const txt = document.getElementById("parentToastText");
+    el.className = `parent-toast show ${tone}`;
+    txt.innerHTML = message;
+}
+
+function hideToast() {
+    document.getElementById("parentToast").classList.remove("show");
+}
+
+function saveSession(sess) {
+    childSession = sess;
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(sess)); } catch {}
+}
+
+function agentHeaders(includeJson = true) {
+    const h = {
+        "X-Device-Id": String(childSession.device_id),
+        "X-Agent-Token": childSession.agent_token,
+        "X-Requested-With": "XMLHttpRequest",
+    };
+    if (includeJson) h["Content-Type"] = "application/json";
+    return h;
+}
+
+async function refreshAgentTokenIfNeeded() {
+    if (!childSession || !childSession.refresh_token) return false;
+    const res = await fetch("/enroll/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            device_id: childSession.device_id,
+            refresh_token: childSession.refresh_token,
+            device_fingerprint: childSession.device_fingerprint || null,
+        }),
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    childSession.agent_token = data.agent_token || data.access_token;
+    saveSession(childSession);
+    appendWsLog("TOKEN_REFRESH", `Đã làm mới Access Token 15 phút cho thiết bị #${childSession.device_id}`);
+    return true;
+}
+
+async function agentFetch(url, options = {}) {
+    const run = () => fetch(url, {
+        credentials: "omit",
+        ...options,
+        headers: { ...agentHeaders(Boolean(options.body)), ...(options.headers || {}) },
+    });
+    let res = await run();
+    if (res.status === 401 && await refreshAgentTokenIfNeeded()) {
+        res = await run();
+    }
+    return res;
+}
+
+async function connectDemoMinh() {
+    const errEl = document.getElementById("connectError");
+    const btn = document.getElementById("btnConnectMinh");
+    errEl.textContent = "";
+    btn.disabled = true;
+    btn.textContent = "Đang kết nối Bé Minh (#1)...";
+
+    try {
+        const res = await fetch("/enroll/refresh", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                device_id: 1,
+                refresh_token: "ogk_demo_agent_token_minh_001_refresh",
+                device_fingerprint: "WIN11-DEMO-LAPTOP-MINH-01",
+            }),
+        });
+        let accessToken = "ogk_demo_agent_token_minh_001";
+        if (res.ok) {
+            const data = await res.json();
+            accessToken = data.agent_token || data.access_token;
+        } else {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.detail || "Không thể làm mới phiên cho Bé Minh (#1). Hãy chắc chắn đã chạy seed.py.");
+        }
+
+        saveSession({
+            device_id: 1,
+            child_name: "Bé Minh",
+            device_name: "Laptop-HocTap-Win11",
+            agent_token: accessToken,
+            refresh_token: "ogk_demo_agent_token_minh_001_refresh",
+            device_fingerprint: "WIN11-DEMO-LAPTOP-MINH-01",
+        });
+        await enterActiveChildMode();
+    } catch (err) {
+        errEl.textContent = String(err.message || err);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Kết nối ngay làm Bé Minh (#1)";
+    }
+}
+
+async function enrollWithCode(e) {
+    e.preventDefault();
+    const errEl = document.getElementById("connectError");
+    const btn = document.getElementById("btnEnrollCode");
+    const code = document.getElementById("enrollCodeInput").value.trim().toUpperCase();
+    const hostname = document.getElementById("enrollHostInput").value.trim() || "Chrome-Child-Win11";
+    const fp = `CHROME-CHILD-${Date.now()}`;
+    errEl.textContent = "";
+    btn.disabled = true;
+
+    try {
+        const res = await fetch("/enroll/verify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                enrollment_code: code,
+                device_hostname: hostname,
+                device_fingerprint: fp,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.detail || "Mã ghép nối không hợp lệ hoặc đã hết hạn.");
+        }
+        saveSession({
+            device_id: data.device_id,
+            child_name: data.child_name || "Trẻ em",
+            device_name: hostname,
+            agent_token: data.agent_token || data.access_token,
+            refresh_token: data.refresh_token,
+            device_fingerprint: fp,
+        });
+        usedMinutesToday = 0;
+        showToast(`<strong>Ghép nối thành công!</strong> Thiết bị #${data.device_id} (${escapeHtml(data.child_name)}) đã sẵn sàng đồng hành.`, "info");
+        await enterActiveChildMode();
+    } catch (err) {
+        errEl.textContent = String(err.message || err);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+function disconnectChildSession() {
+    if (wsReconnectTimer) clearTimeout(wsReconnectTimer);
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    if (wsConn) {
+        try { wsConn.close(); } catch {}
+        wsConn = null;
+    }
+    childSession = null;
+    try { localStorage.removeItem(STORAGE_KEY); } catch {}
+    document.getElementById("activeChildPanel").style.display = "none";
+    document.getElementById("connectPanel").style.display = "block";
+    document.getElementById("switchDeviceBtn").style.display = "none";
+    document.getElementById("policyVerPill").style.display = "none";
+    const pill = document.getElementById("wsStatusPill");
+    pill.className = "inline-badge";
+    pill.textContent = "Chưa kết nối";
+    document.getElementById("lockOverlay").classList.remove("show");
+}
+
+async function enterActiveChildMode() {
+    document.getElementById("connectPanel").style.display = "none";
+    document.getElementById("activeChildPanel").style.display = "block";
+    document.getElementById("switchDeviceBtn").style.display = "inline-flex";
+    document.getElementById("childNameTitle").textContent = childSession.child_name || `Thiết bị #${childSession.device_id}`;
+    document.getElementById("deviceNameTitle").textContent = `${childSession.device_name || "Windows PC"} · #${childSession.device_id}`;
+
+    await syncPolicyNow();
+    await loadUsedFromReport();
+    connectWebSocket();
+    await sendHeartbeatBatch([]);
+
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(() => { sendHeartbeatBatch([]); }, 30000);
+}
+
+async function loadUsedFromReport() {
+    try {
+        const res = await agentFetch(`/reports/${childSession.device_id}/summary?days=7`);
+        if (res.ok) {
+            const data = await res.json();
+            if (typeof data.used_minutes_today === "number") {
+                usedMinutesToday = data.used_minutes_today;
+            }
+            if (data.child_name) {
+                childSession.child_name = data.child_name;
+                document.getElementById("childNameTitle").textContent = data.child_name;
+            }
+            renderQuotaUi();
+        }
+    } catch {}
+}
+
+async function syncPolicyNow() {
+    if (!childSession) return;
+    try {
+        const res = await agentFetch(`/policy/${childSession.device_id}`);
+        if (!res.ok) {
+            appendWsLog("POLICY_ERR", `HTTP ${res.status} khi tải chính sách`);
+            return;
+        }
+        currentPolicy = await res.json();
+        const verPill = document.getElementById("policyVerPill");
+        verPill.style.display = "inline-flex";
+        verPill.textContent = `Policy v${currentPolicy.version}`;
+        renderQuotaUi();
+        applyLockState(Boolean(currentPolicy.is_emergency_locked), "Phụ huynh đã kích hoạt khóa khẩn cấp từ xa.");
+        appendWsLog("POLICY_SYNC", `Đã đồng bộ Policy v${currentPolicy.version} (HMAC-SHA256 hợp lệ)`);
+    } catch (err) {
+        appendWsLog("POLICY_ERR", String(err));
+    }
+}
+
+function renderQuotaUi() {
+    if (!currentPolicy) return;
+    const isWeekend = [0, 6].includes(new Date().getDay());
+    const base = isWeekend ? currentPolicy.weekend_quota_minutes : currentPolicy.weekday_quota_minutes;
+    const bonus = currentPolicy.bonus_minutes_today || 0;
+    const total = Math.max(0, (base || 0) + bonus);
+    const remain = Math.max(0, total - usedMinutesToday);
+    const pct = total > 0 ? Math.min(100, Math.round((usedMinutesToday * 100) / total)) : 100;
+
+    document.getElementById("remainBigNum").textContent = String(remain);
+    document.getElementById("childUsedText").textContent = String(usedMinutesToday);
+    document.getElementById("childTotalQuotaText").textContent = String(total);
+
+    const bonusPill = document.getElementById("childBonusPill");
+    if (bonus > 0) {
+        bonusPill.style.display = "inline-flex";
+        bonusPill.textContent = `+${bonus}p thưởng`;
+    } else {
+        bonusPill.style.display = "none";
+    }
+
+    const fill = document.getElementById("childProgressFill");
+    fill.style.width = `${pct}%`;
+    fill.style.background = pct >= 90 ? "#e11d48" : (pct >= 75 ? "#d97706" : "#0f766e");
+}
+
+function applyLockState(locked, reasonText) {
+    const overlay = document.getElementById("lockOverlay");
+    const stateText = document.getElementById("childLockStateText");
+    if (locked) {
+        document.getElementById("lockOverlayReason").textContent = reasonText || "Phụ huynh đã tạm khóa máy tính từ xa.";
+        overlay.classList.add("show");
+        stateText.textContent = "Đang khóa khẩn cấp";
+        stateText.style.color = "#e11d48";
+    } else {
+        overlay.classList.remove("show");
+        stateText.textContent = "Đang mở bình thường";
+        stateText.style.color = "#059669";
+    }
+}
+
+function connectWebSocket() {
+    if (!childSession) return;
+    if (wsConn) {
+        try { wsConn.close(); } catch {}
+    }
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${window.location.host}/commands/ws/${childSession.device_id}?token=${encodeURIComponent(childSession.agent_token)}`;
+    const pill = document.getElementById("wsStatusPill");
+    pill.className = "inline-badge";
+    pill.textContent = "Đang kết nối WS...";
+
+    wsConn = new WebSocket(wsUrl);
+    wsConn.onopen = () => {
+        pill.className = "inline-badge online";
+        pill.textContent = "Online · WebSocket";
+        appendWsLog("WS_OPEN", `Kết nối thành công tới /commands/ws/${childSession.device_id}`);
+    };
+    wsConn.onmessage = async (evt) => {
+        try {
+            const msg = JSON.parse(evt.data);
+            const cmd = msg.command || "UNKNOWN";
+            const params = msg.params || {};
+            appendWsLog(`RX:${cmd}`, JSON.stringify(params));
+
+            // Gửi ACK về Server giống OGK-Agent thật
+            if (wsConn && wsConn.readyState === WebSocket.OPEN) {
+                wsConn.send(JSON.stringify({ ack: cmd, device_id: childSession.device_id, ts: new Date().toISOString() }));
+            }
+
+            if (cmd === "LOCK_NOW") {
+                applyLockState(true, params.reason || "Phụ huynh đã khóa máy tính ngay lập tức.");
+                showToast(`<strong>Đã nhận lệnh khóa máy:</strong> ${escapeHtml(params.reason || "Nghỉ mắt một chút nhé con.")}`, "danger");
+            } else if (cmd === "UNLOCK_NOW") {
+                applyLockState(false, "");
+                showToast(`<strong>Bố/Mẹ đã mở khóa máy!</strong> Con có thể tiếp tục học tập bình thường.`, "info");
+            } else if (cmd === "ADD_TIME") {
+                const mins = Number(params.added_minutes || 15);
+                if (currentPolicy) {
+                    currentPolicy.bonus_minutes_today = params.bonus_minutes_today ?? ((currentPolicy.bonus_minutes_today || 0) + mins);
+                    if (params.version) currentPolicy.version = params.version;
+                    document.getElementById("policyVerPill").textContent = `Policy v${currentPolicy.version}`;
+                }
+                renderQuotaUi();
+                const note = params.parent_note ? ` — "${escapeHtml(params.parent_note)}"` : "";
+                showToast(`<strong>Bố/Mẹ vừa thưởng thêm +${mins} phút!</strong>${note}`, "info");
+            } else if (cmd === "RELOAD_POLICY") {
+                await syncPolicyNow();
+                showToast(`<strong>Chính sách vừa được cập nhật lên v${currentPolicy?.version || "?"}</strong> từ cửa sổ Quản lý.`, "info");
+            } else if (cmd === "REQUEST_DECISION") {
+                const approved = params.status === "APPROVED";
+                const note = params.parent_note ? `Lời nhắn của bố mẹ: "${escapeHtml(params.parent_note)}"` : "";
+                if (approved) {
+                    await syncPolicyNow();
+                    applyLockState(false, "");
+                    const added = Number(params.added_minutes || 0);
+                    showToast(`<strong>Bố/Mẹ đã ĐỒNG Ý yêu cầu của con${added > 0 ? ` (+${added} phút)` : ""}!</strong> ${note}`, "info");
+                } else {
+                    showToast(`<strong>Bố/Mẹ đã TỪ CHỐI yêu cầu lần này.</strong> ${note}`, "warn");
+                }
+            } else if (cmd === "PURGE_CACHE") {
+                clearWsLog();
+                appendWsLog("PURGE_CACHE", "Đã xóa sạch nhật ký cục bộ theo yêu cầu của phụ huynh (F3).");
+                showToast(`<strong>Phụ huynh đã xóa toàn bộ lịch sử hoạt động (F3).</strong>`, "warn");
+            }
+        } catch (err) {
+            appendWsLog("WS_PARSE_ERR", String(err));
+        }
+    };
+    wsConn.onclose = async (evt) => {
+        pill.className = "inline-badge";
+        pill.textContent = `Mất kết nối (${evt.code})`;
+        appendWsLog("WS_CLOSE", `Đóng kết nối mã ${evt.code}`);
+        if (childSession) {
+            if (evt.code === 1008) {
+                await refreshAgentTokenIfNeeded();
+            }
+            wsReconnectTimer = setTimeout(connectWebSocket, 2500);
+        }
+    };
+}
+
+async function sendHeartbeatBatch(eventsBatch) {
+    if (!childSession) return false;
+    try {
+        const res = await agentFetch("/events/heartbeat", {
+            method: "POST",
+            body: JSON.stringify({
+                device_id: childSession.device_id,
+                current_policy_version: currentPolicy ? currentPolicy.version : 1,
+                used_minutes_today: usedMinutesToday,
+                events_batch: eventsBatch || [],
+            }),
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (data.latest_policy) {
+                currentPolicy = data.latest_policy;
+                document.getElementById("policyVerPill").textContent = `Policy v${currentPolicy.version}`;
+                renderQuotaUi();
+                applyLockState(Boolean(currentPolicy.is_emergency_locked), "Trạng thái khóa đồng bộ từ Server.");
+            }
+            return true;
+        }
+        appendWsLog("HEARTBEAT_ERR", `HTTP ${res.status} khi đồng bộ sự kiện`);
+        return false;
+    } catch (err) {
+        appendWsLog("HEARTBEAT_ERR", String(err));
+        return false;
+    }
+}
+
+async function simulateUsageMinute() {
+    usedMinutesToday += 1;
+    renderQuotaUi();
+    const ok = await sendHeartbeatBatch([
+        {
+            event_type: "app_start",
+            target_name: "code.exe",
+            reason: "Mô phỏng 1 phút học tập trên máy con",
+            duration_seconds: 60,
+            occurred_at: new Date().toISOString(),
+            idempotency_key: `sim-use-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        },
+    ]);
+    if (ok) {
+        appendWsLog("HEARTBEAT", `Đã gửi +1 phút sử dụng lên Server (tổng hôm nay: ${usedMinutesToday} phút)`);
+    }
+}
+
+async function testTarget(rawTarget) {
+    const target = String(rawTarget || "").trim().toLowerCase();
+    if (!target) return;
+    document.getElementById("simTargetInput").value = target;
+    const box = document.getElementById("simResultBox");
+    const isExe = target.endsWith(".exe");
+
+    let blocked = false;
+    let reason = "Phù hợp với quy tắc hiện tại của gia đình.";
+
+    if (!isExe && PERMANENT_ALLOWLIST.some((d) => target === d || target.endsWith("." + d))) {
+        blocked = false;
+        reason = "Luôn được phép vĩnh viễn theo nguyên tắc an toàn NT6 (Cổng trường học / Tổng đài 111).";
+    } else if (currentPolicy) {
+        if (isExe) {
+            const wl = (currentPolicy.app_whitelist || []).map((x) => x.toLowerCase());
+            const bl = (currentPolicy.app_blacklist || []).map((x) => x.toLowerCase());
+            if (wl.includes(target)) {
+                blocked = false;
+                reason = "Ứng dụng nằm trong danh sách học tập luôn cho phép.";
+            } else if (bl.includes(target)) {
+                blocked = true;
+                reason = "Ứng dụng nằm trong danh sách tạm giới hạn của bố mẹ (NT4).";
+            }
+        } else {
+            const wf = currentPolicy.web_filter || {};
+            const allowList = (wf.allowlist || wf.allow || []).map((x) => x.toLowerCase());
+            const blockList = [...(currentPolicy.dns_blacklist || []), ...(wf.block || [])].map((x) => x.toLowerCase());
+            if (allowList.some((d) => target === d || target.endsWith("." + d))) {
+                blocked = false;
+                reason = "Tên miền nằm trong danh sách bố mẹ cho phép riêng.";
+            } else if (blockList.some((d) => target === d || target.endsWith("." + d))) {
+                blocked = true;
+                reason = "Tên miền đang được tạm chặn theo bộ lọc an toàn của gia đình (NT4).";
+            }
+        }
+    }
+
+    box.className = `sim-result show ${blocked ? "blocked" : "allowed"}`;
+    box.innerHTML = blocked
+        ? `<div><strong>Tạm chặn: <code>${escapeHtml(target)}</code></strong></div>
+           <div style="margin-top: 4px;">${escapeHtml(reason)}</div>
+           <div style="margin-top: 8px;">
+               <button type="button" class="btn btn-outline btn-sm" style="width: auto; min-height: 30px; font-size: 12px;" onclick="prefillWrongBlock('${escapeHtml(target)}')">
+                   Em nghĩ trang/ứng dụng này bị chặn nhầm →
+               </button>
+           </div>`
+        : `<div><strong>Được phép mở: <code>${escapeHtml(target)}</code></strong></div>
+           <div style="margin-top: 4px;">${escapeHtml(reason)}</div>`;
+
+    const evType = isExe ? (blocked ? "blocked_app" : "app_start") : (blocked ? "blocked_domain" : "domain_query");
+    const ok = await sendHeartbeatBatch([
+        {
+            event_type: evType,
+            target_name: target,
+            reason: reason,
+            duration_seconds: isExe && !blocked ? 60 : 0,
+            occurred_at: new Date().toISOString(),
+            idempotency_key: `sim-ev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        },
+    ]);
+    if (ok) {
+        appendWsLog("EVENT_SENT", `${evType}: ${target} (HTTP 200 — đã ghi vào SQLite Server)`);
+    }
+}
+
+function prefillWrongBlock(target) {
+    document.getElementById("reqTypeSelect").value = "UNLOCK_TARGET";
+    toggleReqFields();
+    document.getElementById("reqTargetInput").value = target;
+    document.getElementById("reqReasonInput").value = `Con cần mở ${target} để học bài ạ`;
+    document.getElementById("reqReasonInput").focus();
+}
+
+function toggleReqFields() {
+    const isMoreTime = document.getElementById("reqTypeSelect").value === "MORE_TIME";
+    document.getElementById("reqMinutesGroup").style.display = isMoreTime ? "block" : "none";
+    document.getElementById("reqTargetGroup").style.display = isMoreTime ? "none" : "block";
+}
+
+async function submitChildRequest(e) {
+    e.preventDefault();
+    const msgEl = document.getElementById("reqSubmitMsg");
+    const btn = document.getElementById("btnSendReq");
+    const reqType = document.getElementById("reqTypeSelect").value;
+    const requestedMinutes = reqType === "MORE_TIME" ? parseInt(document.getElementById("reqMinutesInput").value, 10) : 0;
+    const targetName = reqType === "UNLOCK_TARGET" ? document.getElementById("reqTargetInput").value.trim() : null;
+    const reason = document.getElementById("reqReasonInput").value.trim();
+    if (!reason) return;
+
+    btn.disabled = true;
+    msgEl.style.color = "var(--muted)";
+    msgEl.textContent = "Đang gửi lên máy bố mẹ...";
+
+    try {
+        const res = await agentFetch(`/commands/${childSession.device_id}/request-access`, {
+            method: "POST",
+            body: JSON.stringify({
+                request_type: reqType,
+                requested_minutes: requestedMinutes,
+                target_name: targetName,
+                child_reason: reason,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Gửi yêu cầu thất bại.");
+        msgEl.style.color = "#059669";
+        msgEl.textContent = `Đã gửi yêu cầu #${data.request_id}! Hãy chuyển sang cửa sổ Quản lý → mục Yêu cầu từ con để duyệt.`;
+        document.getElementById("reqReasonInput").value = "";
+        appendWsLog("TX_REQUEST", `Đã gửi yêu cầu #${data.request_id} (${reqType})`);
+    } catch (err) {
+        msgEl.style.color = "#e11d48";
+        msgEl.textContent = String(err.message || err);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function sendQuickUnlockRequestFromLock() {
+    const input = document.getElementById("lockReasonInput");
+    const statusEl = document.getElementById("lockReqStatus");
+    const reason = input.value.trim() || "Con cần thêm 15 phút để hoàn thành bài tập ạ";
+    statusEl.textContent = "Đang gửi...";
+    try {
+        const res = await agentFetch(`/commands/${childSession.device_id}/request-access`, {
+            method: "POST",
+            body: JSON.stringify({
+                request_type: "MORE_TIME",
+                requested_minutes: 15,
+                child_reason: reason,
+            }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Gửi thất bại");
+        statusEl.textContent = `Đã gửi yêu cầu #${data.request_id} tới bố mẹ! Chờ phản hồi...`;
+        input.value = "";
+        appendWsLog("TX_REQUEST_LOCKED", `Gửi yêu cầu #${data.request_id} từ màn hình khóa`);
+    } catch (err) {
+        statusEl.textContent = String(err.message || err);
+    }
+}
+
+function switchChildTab(tabKey, btn) {
+    document.querySelectorAll(".child-tab-btn").forEach((b) => b.classList.remove("active"));
+    if (btn) btn.classList.add("active");
+    ["sim", "nt5", "ws"].forEach((k) => {
+        const pane = document.getElementById(`tabPane-${k}`);
+        if (pane) pane.style.display = k === tabKey ? (k === "sim" ? "grid" : "block") : "none";
+    });
+    if (tabKey === "nt5") loadNt5Data();
+}
+
+async function loadNt5Data() {
+    if (!childSession) return;
+    const rulesBox = document.getElementById("nt5RulesBox");
+    const auditBox = document.getElementById("nt5AuditBox");
+
+    if (currentPolicy) {
+        const apps = (currentPolicy.app_blacklist || []).map((a) => `<span class="chip-tag">${escapeHtml(a)}</span>`).join("") || "<span>Không có</span>";
+        const webs = (currentPolicy.dns_blacklist || []).slice(0, 12).map((d) => `<span class="chip-tag">${escapeHtml(d)}</span>`).join("") || "<span>Không có</span>";
+        rulesBox.innerHTML = `
+            <div class="nt5-list-row"><strong>Hạn mức ngày thường:</strong> ${currentPolicy.weekday_quota_minutes} phút · <strong>Cuối tuần:</strong> ${currentPolicy.weekend_quota_minutes} phút</div>
+            <div class="nt5-list-row"><strong>SafeSearch học đường:</strong> ${currentPolicy.safe_search_enabled ? "Đang bật" : "Đang tắt"}</div>
+            <div class="nt5-list-row"><strong>Ứng dụng tạm giới hạn:</strong><div style="margin-top: 4px;">${apps}</div></div>
+            <div class="nt5-list-row"><strong>Trang web đang lọc:</strong><div style="margin-top: 4px;">${webs}</div></div>
+        `;
+    }
+
+    try {
+        const res = await agentFetch(`/audit?page=1&page_size=8`);
+        if (res.ok) {
+            const data = await res.json();
+            const items = data.items || [];
+            if (!items.length) {
+                auditBox.textContent = "Chưa có thay đổi nào được ghi nhận.";
+            } else {
+                auditBox.innerHTML = items.map((it) => `
+                    <div class="nt5-list-row">
+                        <div><strong style="color: var(--text);">${escapeHtml(it.action)}</strong> · <span style="color: var(--muted);">${escapeHtml(it.actor)}</span></div>
+                        <div style="margin-top: 2px;">${escapeHtml(it.details || "")}</div>
+                    </div>
+                `).join("");
+            }
+        }
+    } catch (err) {
+        auditBox.textContent = "Không thể tải nhật ký NT5: " + err;
+    }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("autoconnect") === "minh") {
+        await connectDemoMinh();
+        return;
+    }
+    try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+            childSession = JSON.parse(saved);
+            if (childSession && childSession.device_id && childSession.agent_token) {
+                await enterActiveChildMode();
+            }
+        }
+    } catch {}
+});
+</script>
+</body>
+</html>

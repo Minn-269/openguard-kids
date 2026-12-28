@@ -5,16 +5,13 @@ MỤC TIÊU: Đọc và cập nhật chính sách quản lý thiết bị (Quota
           App SHA-256 Blacklist, DNS Filtering, SafeSearch) kèm chữ ký toàn vẹn HMAC-SHA256,
           kiểm tra quyền sở hữu chống IDOR và ghi Nhật ký kiểm toán (Audit Log).
 """
-import hashlib
-import hmac
-import inspect
+
 import json
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, status
-from pydantic import Field
 from sqlalchemy.orm import Session
 
 # Đảm bảo import được gói `shared` bất kể chạy server từ thư mục nào
@@ -22,7 +19,6 @@ _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
-from api.deps import get_authenticated_device, get_current_parent
 from core.config import settings
 from core.database import get_db
 from models.device import Device
@@ -30,91 +26,35 @@ from models.parent import Parent
 from models.policy import Policy
 from services.audit_service import record_audit_log
 from services.ws_manager import ws_manager
+
+from api.deps import get_authenticated_device, get_current_parent
 from shared.constants import CMD_RELOAD_POLICY
+from shared.policy_signing import sign_policy, verify_policy
 from shared.schemas import PolicyPayload, WebFilter
 
 router = APIRouter()
 
 
 class PolicySignedPayload(PolicyPayload):
-    """
-    Mở rộng PolicyPayload đảm bảo luôn có đủ các trường Giai đoạn 3
-    (tương thích cả trước và sau khi shared/schemas.py được cập nhật).
-    """
-
-    app_blacklist_sha256: List[str] = Field(
-        default_factory=list,
-        description="Danh sách mã băm SHA-256 của file .exe bị chặn",
-    )
-    safe_search_enabled: bool = Field(
-        True,
-        description="Bật/tắt cưỡng chế SafeSearch trên DNS Proxy",
-    )
-    hmac_signature: Optional[str] = Field(
-        None,
-        description="Chữ ký toàn vẹn HMAC-SHA256 của Policy",
-    )
+    """Chính sách đã ký gửi cho Dashboard và Agent."""
 
 
-class PolicyUpdateRequest(PolicySignedPayload):
-    """Schema nhận dữ liệu cập nhật chính sách từ Web Dashboard / Swagger UI."""
-
-    pass
+class PolicyUpdateRequest(PolicyPayload):
+    """Dữ liệu cập nhật. Chỉ lưu các trường phụ huynh gửi lên."""
 
 
-def _normalize_for_signing(value: Any) -> Any:
-    """Chuyển đổi đệ quy các đối tượng Pydantic (vd: TimeSlot) sang dict/list chuẩn JSON."""
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, dict):
-        return {k: _normalize_for_signing(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_normalize_for_signing(item) for item in value]
-    return value
+def sign_policy_payload(policy_dict: dict[str, Any], secret_key: str | None = None) -> str:
+    """Ký bằng khóa của Server nếu bên gọi không cung cấp khóa riêng."""
+    return sign_policy(policy_dict, settings.JWT_SECRET_KEY if secret_key is None else secret_key)
 
 
-def sign_policy_payload(policy_dict: Dict[str, Any], secret_key: Optional[str] = None) -> str:
-    """
-    Tạo chữ ký toàn vẹn HMAC-SHA256 cho nội dung chính sách (Policy).
-    - Bỏ qua trường `hmac_signature` trước khi băm để đảm bảo tính nhất quán khi xác thực.
-    - Sử dụng JSON chuẩn hóa (`sort_keys=True`, `separators=(",", ":")`) để Server và Agent
-      luôn tạo ra cùng một chuỗi byte đầu vào.
-    """
-    normalized = _normalize_for_signing(policy_dict)
-    if not isinstance(normalized, dict):
-        raise TypeError("policy_dict phải là một dict hoặc Pydantic BaseModel.")
-
-    payload_without_sig = {k: v for k, v in normalized.items() if k != "hmac_signature"}
-    canonical_json_bytes = json.dumps(
-        payload_without_sig,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-    ).encode("utf-8")
-
-    key_str = settings.JWT_SECRET_KEY if secret_key is None else secret_key
-    return hmac.new(
-        key_str.encode("utf-8"),
-        canonical_json_bytes,
-        hashlib.sha256,
-    ).hexdigest()
+def verify_policy_signature(policy_dict: dict[str, Any], secret_key: str | None = None) -> bool:
+    return verify_policy(policy_dict, settings.JWT_SECRET_KEY if secret_key is None else secret_key)
 
 
-def verify_policy_signature(policy_dict: Dict[str, Any], secret_key: Optional[str] = None) -> bool:
-    """Kiểm tra tính hợp lệ của trường `hmac_signature` trong gói tin Policy."""
-    normalized = _normalize_for_signing(policy_dict)
-    if not isinstance(normalized, dict):
-        return False
-    provided_sig = normalized.get("hmac_signature")
-    if not isinstance(provided_sig, str) or not provided_sig.strip():
-        return False
-    expected_sig = sign_policy_payload(normalized, secret_key=secret_key)
-    return hmac.compare_digest(expected_sig, provided_sig.strip())
-
-
-def _clean_string_list(items: Optional[List[str]], strip_dots: bool = False) -> List[str]:
+def _clean_string_list(items: list[str] | None, strip_dots: bool = False) -> list[str]:
     """Chuẩn hóa danh sách chuỗi về chữ thường, loại bỏ khoảng trắng và phần tử trùng lặp."""
-    cleaned: List[str] = []
+    cleaned: list[str] = []
     seen = set()
     for item in items or []:
         if not item:
@@ -128,14 +68,14 @@ def _clean_string_list(items: Optional[List[str]], strip_dots: bool = False) -> 
     return cleaned
 
 
-def _policy_to_unsigned_dict(policy: Policy) -> Dict[str, Any]:
+def _policy_to_unsigned_dict(policy: Policy) -> dict[str, Any]:
     """Chuyển bản ghi ORM `Policy` sang dictionary đầy đủ trường (chưa có chữ ký)."""
     raw_blocked = policy.blocked_hours_json or {}
-    normalized_blocked: Dict[str, List[Dict[str, str]]] = {}
+    normalized_blocked: dict[str, list[dict[str, str]]] = {}
     if isinstance(raw_blocked, dict):
         for day_key, slots in raw_blocked.items():
             clean_day = str(day_key).strip().lower()
-            clean_slots: List[Dict[str, str]] = []
+            clean_slots: list[dict[str, str]] = []
             for slot in slots or []:
                 if isinstance(slot, dict) and "start" in slot and "end" in slot:
                     clean_slots.append({"start": str(slot["start"]), "end": str(slot["end"])})
@@ -169,44 +109,12 @@ def build_signed_policy_payload(policy: Policy) -> PolicySignedPayload:
     return PolicySignedPayload(**unsigned_dict, hmac_signature=signature)
 
 
-def _record_policy_audit(
-    db: Session,
-    actor: str,
-    action: str,
-    details: str,
-    device_id: int,
-    ip_address: Optional[str],
-    old_value: str,
-    new_value: str,
-):
-    """
-    Ghi nhận Audit Log tương thích cả trước và sau khi `audit_service.record_audit_log`
-    được Văn Quân bổ sung thêm các tham số `ip_address`, `old_value`, `new_value`.
-    """
-    kwargs: Dict[str, Any] = {
-        "db": db,
-        "actor": actor,
-        "action": action,
-        "details": details,
-        "device_id": device_id,
-    }
-    params = inspect.signature(record_audit_log).parameters
-    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if accepts_var_kw or "ip_address" in params:
-        kwargs["ip_address"] = ip_address
-    if accepts_var_kw or "old_value" in params:
-        kwargs["old_value"] = old_value
-    if accepts_var_kw or "new_value" in params:
-        kwargs["new_value"] = new_value
-    record_audit_log(**kwargs)
-
-
 def _authorize_policy_reader(
     device_id: int,
-    authorization: Optional[str] = Header(default=None),
-    access_token: Optional[str] = Cookie(default=None),
-    x_agent_token: Optional[str] = Header(default=None),
-    x_device_id: Optional[int] = Header(default=None),
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Cookie(default=None),
+    x_agent_token: str | None = Header(default=None),
+    x_device_id: int | None = Header(default=None),
     db: Session = Depends(get_db),
 ) -> Device:
     """
@@ -318,8 +226,7 @@ async def update_device_policy(
     if "blocked_hours" in fields_set:
         policy.blocked_hours_json = {
             str(day).strip().lower(): [
-                slot.model_dump() if hasattr(slot, "model_dump") else dict(slot)
-                for slot in slots
+                slot.model_dump() if hasattr(slot, "model_dump") else dict(slot) for slot in slots
             ]
             for day, slots in (payload.blocked_hours or {}).items()
         }
@@ -333,10 +240,18 @@ async def update_device_policy(
         policy.dns_blacklist_json = _clean_string_list(payload.dns_blacklist, strip_dots=True)
     if "web_filter" in fields_set:
         # Merge partial API updates without losing a previously approved exception.
-        merged = {**(policy.web_filter_json or {}), **payload.web_filter.model_dump(exclude_unset=True)}
+        merged = {
+            **(policy.web_filter_json or {}),
+            **payload.web_filter.model_dump(exclude_unset=True),
+        }
         policy.web_filter_json = WebFilter.model_validate(merged).model_dump()
-    if set((policy.web_filter_json or {}).get("allowlist", [])) & set(policy.dns_blacklist_json or []):
-        raise HTTPException(status_code=422, detail="Một tên miền không thể nằm trong cả hai danh sách chặn và cho phép.")
+    if set((policy.web_filter_json or {}).get("allowlist", [])) & set(
+        policy.dns_blacklist_json or []
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Một tên miền không thể nằm trong cả hai danh sách chặn và cho phép.",
+        )
     if "safe_search_enabled" in fields_set:
         policy.safe_search_enabled = bool(payload.safe_search_enabled)
 
@@ -352,7 +267,7 @@ async def update_device_policy(
     )
 
     client_ip = request.client.host if request and request.client else None
-    _record_policy_audit(
+    record_audit_log(
         db=db,
         actor=f"Parent:{current_parent.username}",
         action="UPDATE_POLICY",

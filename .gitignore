@@ -3,12 +3,17 @@ venv/
 .venv/
 __pycache__/
 *.py[cod]
+.ruff_cache/
+.pytest_cache/
 
 # Cơ sở dữ liệu SQLite cục bộ & log
 *.db
 *.db-shm
 *.db-wal
 *.log
+agent_data/
+web-feeds/
+ogk-server/web/.ui-check/
 
 # File đóng gói thực thi & build
 build/
@@ -18,7 +23,7 @@ dist/
 
 # Biến môi trường & Khóa riêng tư TLS (chỉ giữ lại .env.example)
 .env
-web-feeds/
+certs/server.crt
 certs/*.key
 certs/*.pem
 
@@ -31,10 +36,5 @@ graphify-out/
 repomix-output.*
 
 # Ghi chú cá nhân
-phan_cong_chi_tiet_giai_doan_1.md
-phan_cong_chi_tiet_giai_doan_2.md
-phan_cong_chi_tiet_giai_doan_3.md
-phan_cong_chi_tiet_giai_doan_4.md
-phan_cong_chi_tiet_giai_doan_5.md
+/phan_cong_chi_tiet_giai_doan_*.md
 DoAn_UD_QL_SD_PC_TreEm.pdf
-EOF

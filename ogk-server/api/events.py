@@ -3,11 +3,10 @@ FILE: ogk-server/api/events.py
 PHỤ TRÁCH: Sinh viên 2 (Heartbeat Sync) & Sinh viên 1 (Pagination) - Tuần 2 & Tuần 4
 MỤC TIÊU: Tiếp nhận gói tin Heartbeat mỗi 60 giây từ Agent và truy xuất danh sách sự kiện có phân trang.
 """
-from datetime import datetime, timedelta
-import inspect
+
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -20,8 +19,6 @@ _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
-from api.deps import get_authenticated_device, get_current_parent
-from api.policy import PolicySignedPayload, build_signed_policy_payload
 from core.database import get_db
 from models.device import Device
 from models.event import Event
@@ -29,6 +26,9 @@ from models.parent import Parent
 from models.policy import Policy
 from services.audit_service import record_audit_log
 from services.ws_manager import ws_manager
+
+from api.deps import get_authenticated_device, get_current_parent
+from api.policy import PolicySignedPayload, build_signed_policy_payload
 from shared import constants as _shared_constants
 from shared.schemas import AgentEventItem, HeartbeatRequest, HeartbeatResponse
 
@@ -40,9 +40,9 @@ EVENT_RETENTION_DAYS = 90
 
 
 class AgentEventItemIn(AgentEventItem):
-    """Mở rộng AgentEventItem bổ sung `idempotency_key` (tương thích cả trước và sau khi shared/schemas.py cập nhật)."""
+    """Cho phép nhận sự kiện cũ chưa có khóa chống trùng."""
 
-    idempotency_key: Optional[str] = Field(
+    idempotency_key: str | None = Field(
         None,
         description="UUID duy nhất chống trùng lặp khi gửi bù sự kiện offline",
     )
@@ -51,13 +51,13 @@ class AgentEventItemIn(AgentEventItem):
 class HeartbeatRequestIn(HeartbeatRequest):
     """Gói tin Heartbeat nhận từ OGK-Agent hỗ trợ `idempotency_key` trong từng sự kiện."""
 
-    events_batch: List[AgentEventItemIn] = Field(default_factory=list)
+    events_batch: list[AgentEventItemIn] = Field(default_factory=list)
 
 
 class HeartbeatResponseOut(HeartbeatResponse):
     """Gói tin phản hồi Heartbeat đảm bảo giữ đầy đủ chữ ký `hmac_signature` và các trường GĐ3 của Policy."""
 
-    latest_policy: Optional[PolicySignedPayload] = None
+    latest_policy: PolicySignedPayload | None = None
 
 
 def _sanitize_target_name(raw_target: str) -> str:
@@ -97,52 +97,13 @@ def _sanitize_target_name(raw_target: str) -> str:
     return cleaned or "unknown"
 
 
-def _record_events_audit(
-    db: Session,
-    actor: str,
-    action: str,
-    details: str,
-    device_id: int,
-    ip_address: Optional[str] = None,
-    old_value: Optional[str] = None,
-    new_value: Optional[str] = None,
-):
-    """Ghi Audit Log tương thích cả trước và sau khi `record_audit_log` được mở rộng thêm IP/old_value/new_value."""
-    kwargs: Dict[str, Any] = {
-        "db": db,
-        "actor": actor,
-        "action": action,
-        "details": details,
-        "device_id": device_id,
-    }
-    params = inspect.signature(record_audit_log).parameters
-    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if accepts_var_kw or "ip_address" in params:
-        kwargs["ip_address"] = ip_address
-    if accepts_var_kw or "old_value" in params:
-        kwargs["old_value"] = old_value
-    if accepts_var_kw or "new_value" in params:
-        kwargs["new_value"] = new_value
-    record_audit_log(**kwargs)
-
-
 @router.post("/heartbeat", response_model=HeartbeatResponseOut)
 def receive_agent_heartbeat(
     payload: HeartbeatRequestIn,
     device: Device = Depends(get_authenticated_device),
     db: Session = Depends(get_db),
 ):
-    """
-    TODO [SV2 - Tuần 2]: Xử lý gói tin Heartbeat (mỗi 60 giây) từ OGK-Agent gửi lên.
-    Kiến thức mạng cốt lõi:
-      Heartbeat đóng 3 vai trò trong cùng 1 HTTP Request để tiết kiệm tài nguyên mạng:
-        (a) Báo hiệu máy trẻ vẫn đang Online (cập nhật `device.last_heartbeat_at` và `used_minutes_today`).
-        (b) Đẩy lô sự kiện (`events_batch`) mà Agent đã gom trong 60s qua (hoặc gom lúc mất mạng) vào bảng `events`.
-        (c) So sánh `current_policy_version` của Agent với `policy.version` trên Server:
-            - Nếu khớp: trả về `policy_updated = False` (không cần truyền lại toàn bộ JSON policy).
-            - Nếu lệch: trả về `policy_updated = True` kèm `latest_policy` để Agent cập nhật Local Cache.
-    """
-    # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+    """Lưu nhịp đồng bộ và sự kiện chưa nhận, trả chính sách đã ký nếu lệch phiên bản."""
     if payload.device_id != device.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -167,7 +128,9 @@ def receive_agent_heartbeat(
     # Bước 1: Cập nhật trạng thái Online & thời lượng đã dùng trong ngày của thiết bị
     device.used_minutes_today = max(0, int(payload.used_minutes_today))
     device.last_heartbeat_at = now_utc
-    device.feed_status_json = payload.feed_status.model_dump(exclude_none=True) if payload.feed_status else None
+    device.feed_status_json = (
+        payload.feed_status.model_dump(exclude_none=True) if payload.feed_status else None
+    )
 
     # Bước 2: Lưu lô sự kiện có kiểm tra `idempotency_key` chống trùng và cắt URL (NT2)
     seen_keys = set()
@@ -250,9 +213,7 @@ async def purge_device_events(
         )
 
     deleted_count = (
-        db.query(Event)
-        .filter(Event.device_id == device_id)
-        .delete(synchronize_session=False)
+        db.query(Event).filter(Event.device_id == device_id).delete(synchronize_session=False)
     )
     db.commit()
 
@@ -282,7 +243,7 @@ async def purge_device_events(
         agent_cache_purged = False
 
     client_ip = request.client.host if request.client else None
-    _record_events_audit(
+    record_audit_log(
         db=db,
         actor=f"Parent:{parent.username}",
         action="PURGE_CHILD_DATA",
@@ -314,13 +275,7 @@ def list_device_events(
     parent: Parent = Depends(get_current_parent),
     db: Session = Depends(get_db),
 ):
-    """
-    TODO [SV1 - Tuần 4]: Truy vấn lịch sử sự kiện của máy trẻ có áp dụng phân trang (Pagination).
-    Yêu cầu cần làm (Mục 3 & Mục 5 trong Đặc tả):
-      - Sử dụng `.offset((page - 1) * page_size).limit(page_size)` trong SQLAlchemy.
-      - Trả về tổng số bản ghi (`total`), trang hiện tại (`page`), và mảng dữ liệu (`items`).
-    """
-    # --- VIẾT CODE CỦA BẠN Ở ĐÂY ---
+    """Trả lịch sử phân trang của thiết bị thuộc phụ huynh, kèm trạng thái bộ lọc."""
     device = db.query(Device).filter(Device.id == device_id).first()
     if device is None:
         raise HTTPException(

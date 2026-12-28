@@ -7,25 +7,28 @@ MỤC TIÊU: Truy xuất Nhật ký kiểm toán minh bạch (Audit Log) có ph�
               giá trị cũ (`old_value`) và giá trị mới (`new_value`).
             - Trẻ em (`child-view`) được quyền đọc toàn bộ lịch sử thay đổi luật trên thiết bị của mình (NT5).
 """
-import math
-from typing import Any, Dict, List, Optional
 
+import math
+from typing import Any
+
+from core.database import get_db
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from models.audit_log import AuditLog
+from models.device import Device
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from api.deps import AuthPrincipal, ensure_device_access, get_current_principal
-from core.database import get_db
-from models.audit_log import AuditLog
-from models.device import Device
 
 router = APIRouter()
 
 
 @router.get("")
 def list_audit_logs(
-    device_id: Optional[int] = Query(default=None, description="Lọc theo ID thiết bị"),
-    action: Optional[str] = Query(default=None, description="Lọc theo mã hành động (VD: UPDATE_POLICY)"),
+    device_id: int | None = Query(default=None, description="Lọc theo ID thiết bị"),
+    action: str | None = Query(
+        default=None, description="Lọc theo mã hành động (VD: UPDATE_POLICY)"
+    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     principal: AuthPrincipal = Depends(get_current_principal),
@@ -72,16 +75,16 @@ def list_audit_logs(
         query = query.filter(AuditLog.action == action.strip().upper())
 
     total = query.count()
-    total_pages = max(1, int(math.ceil(total / float(page_size)))) if total > 0 else 1
+    total_pages = max(1, math.ceil(total / float(page_size))) if total > 0 else 1
 
-    rows: List[AuditLog] = (
+    rows: list[AuditLog] = (
         query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
     )
 
-    items: List[Dict[str, Any]] = [
+    items: list[dict[str, Any]] = [
         {
             "id": row.id,
             "device_id": row.device_id,

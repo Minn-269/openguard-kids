@@ -1,4 +1,5 @@
 """Fixed HTTPS sources, validated local snapshots and a single background updater."""
+
 import logging
 import os
 import re
@@ -33,7 +34,7 @@ def parse_feed(data):
         total += 1
         if len(name) <= 253 and DOMAIN.fullmatch(name):
             names.add(name)
-    if len(names) < 1000 or len(names) < .95 * total:
+    if len(names) < 1000 or len(names) < 0.95 * total:
         raise ValueError("Incomplete or unrecognized domain list")
     return frozenset(names)
 
@@ -62,8 +63,11 @@ class DomainFeeds:
 
     def configure(self, options):
         # A strict policy must not create an implicit exception for the CDN.
-        enabled = tuple(key for key in SOURCES if options.get(key)
-                        and options.get("auto_update") and not options.get("strict"))
+        enabled = tuple(
+            key
+            for key in SOURCES
+            if options.get(key) and options.get("auto_update") and not options.get("strict")
+        )
         if enabled != self._enabled:
             self._enabled = enabled
             self._wake.set()
@@ -85,7 +89,7 @@ class DomainFeeds:
     def refresh(self, key):
         data = download(key)
         names = parse_feed(data)
-        if len(names) < len(self.domains.get(key, ())) * .5:
+        if len(names) < len(self.domains.get(key, ())) * 0.5:
             raise ValueError("Unexpectedly short list")
         if self.directory:
             self.directory.mkdir(parents=True, exist_ok=True)

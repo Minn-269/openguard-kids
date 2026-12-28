@@ -2,6 +2,8 @@
 
 > *"Công cụ đồng hành cùng con, không phải phần mềm theo dõi lén"* — Đồ án môn học Khoa Công nghệ Thông tin, Trường Đại học Khoa học Tự nhiên, ĐHQG-HCM.
 
+[Kiến trúc và luồng dữ liệu](docs/KIEN_TRUC.md) · [Tra cứu từng tệp](docs/DANH_MUC_TEP.md) · [Bảo vệ web](#bảo-vệ-web-thông-minh)
+
 ---
 
 ## 1. Giới Thiệu & Nhóm Thực Hiện (03 Sinh Viên)
@@ -14,37 +16,47 @@
 | **Quang Minh** | Bảo mật Xác thực (`F5`), Chính sách HMAC, Windows Service/ACL & Giao diện Minh bạch | `core/security.py`, `api/auth.py`, `api/deps.py`, `api/policy.py`, `app_controller.py`, `policy_enforcer.py`, `ipc_server.py`, `tray_ui/*`, `installer/install_service.bat`, `set_acl.ps1`, `docs/THREATMODEL.md` |
 | **Minh Nhật** | Ghép đôi Thiết bị, Đồng bộ Heartbeat/Offline, Mã hóa DPAPI/AES-GCM & DNS Proxy lọc DoH | `api/enroll.py`, `api/events.py`, `installer/enroll_cli.py`, `sync_client.py`, `dns_proxy.py`, `local_cache.py`, `screentime_counter.py`, Phụ lục Mạng `M1/M2/M6` |
 
-### 6 Nguyên tắc Minh bạch Bắt buộc (`NT1` – `NT6`) được hiện thực xuyên suốt:
-- **NT1 — Trẻ biết mình đang được hỗ trợ:** Biểu tượng khay hệ thống luôn hiển thị công khai; cửa sổ *"Ứng dụng này ghi nhận gì về em?"* viết bằng ngôn ngữ học sinh tiểu học; tự dừng cưỡng chế nếu mất giao diện minh bạch (Anti-Stalkerware).
-- **NT2 — Tối thiểu dữ liệu:** Chỉ ghi nhận siêu dữ liệu (`tên .exe`, `tên miền cấp 2/3`, `thời lượng`, `dấu thời gian`). Tuyệt đối không chụp màn hình, không keylogger, không lưu URL đầy đủ, không đọc tin nhắn/tài liệu.
-- **NT3 — Trẻ có tiếng nói:** Trẻ có nút *"Xin thêm giờ"* và *"Em nghĩ trang/ứng dụng này bị chặn nhầm"* gửi trực tiếp lên điện thoại phụ huynh và nhận lời nhắn phản hồi tức thời.
-- **NT4 — Mọi hành động đều giải thích rõ:** Mọi cửa sổ tạm chặn đều nêu rõ lý do và người đặt quy tắc, không bao giờ giả vờ lỗi mạng.
-- **NT5 — Minh bạch hai chiều:** Trẻ em (`child-view`) được xem cùng bộ số liệu báo cáo Ngày/Tuần/Top 10 và xem đầy đủ Nhật ký thay đổi luật của phụ huynh (`Audit Log`).
-- **NT6 — An toàn có ưu tiên tuyệt đối:** Miễn chặn vĩnh viễn đối với Tổng đài Quốc gia Bảo vệ Trẻ em **`tongdai111.vn`**, `baovetreem.gov.vn`, `moet.gov.vn` và toàn bộ cổng trường học/cơ quan nhà nước (`*.edu.vn`, `*.gov.vn`).
+### Sáu nguyên tắc minh bạch
+
+| Nguyên tắc | Cách áp dụng trong mã |
+| --- | --- |
+| NT1 · Trẻ biết Agent đang chạy | Biểu tượng khay mở cửa sổ giải thích dữ liệu được ghi. Khi mất kết nối với Tray, vòng kiểm tra giờ và ứng dụng tạm dừng cưỡng chế. DNS chạy ở luồng riêng. |
+| NT2 · Thu thập tối thiểu | Agent ghi thông tin sự kiện như tên tệp chạy, tên miền rút gọn, thời lượng và thời điểm. Lời nhắn do người dùng chủ động nhập cũng được lưu. |
+| NT3 · Trẻ có thể đề nghị | Trẻ xin thêm thời gian hoặc báo chặn nhầm từ Tray. Phụ huynh xử lý trên trang Yêu cầu. Agent nhận phản hồi nhanh khi đang kết nối WebSocket. |
+| NT4 · Giải thích lý do | Tray hiển thị cảnh báo, đếm ngược và lý do chặn khi nhận thông báo từ Agent. Trình duyệt có thể chỉ hiển thị lỗi DNS. |
+| NT5 · Minh bạch hai chiều | Trẻ xem báo cáo và lịch sử thay đổi của thiết bị mình qua quyền chỉ đọc `child-view`. |
+| NT6 · Ưu tiên hỗ trợ | Bộ lọc của Agent miễn chặn `tongdai111.vn`, `baovetreem.gov.vn`, `moet.gov.vn` và các miền thuộc `.edu.vn`, `.gov.vn`. |
 
 ---
 
 ## 2. Kiến Trúc Tổng Thể
 
+**Server lưu chính sách cho từng thiết bị. Agent trên Windows thực thi chính sách đó.** Dashboard và Tray là hai nơi người dùng tương tác với hệ thống. Chỉ chạy Server là đủ để xem giao diện và báo cáo mẫu. Muốn kiểm tra việc áp dụng quy tắc, cần ghép nối Agent trên máy thử nghiệm.
+
 ```mermaid
 flowchart LR
-    subgraph ChildPC["Máy tính của Trẻ (Windows 10/11)"]
-        SVC["OGK-Agent Service (SYSTEM)\n- PolicyEnforcer (HMAC)\n- ScreenTimeCounter (Monotonic)\n- AppController (SHA-256)\n- LocalDNSProxy (127.0.0.1:53)\n- LocalCacheDB (SQLite WAL)"]
-        TRAY["OGK Tray UI (Standard User)\n- Đồng hồ đếm ngược & Cảnh báo 10/5/1p\n- Nút Xin thêm giờ / Báo chặn nhầm\n- Màn hình minh bạch NT1 & NT5"]
-        TRAY <-->|"TCP 127.0.0.1:49152\n+ Local Token 192-bit"| SVC
+    Parent["Trình duyệt phụ huynh"] <-->|"HTML và JSON qua HTTPS"| API
+    subgraph Central["Máy chủ"]
+        API["FastAPI · Uvicorn"] <--> DB[("SQLite trung tâm")]
     end
-
-    subgraph CentralServer["Máy chủ điều phối OGK-Server"]
-        API["FastAPI + Uvicorn TLS 1.2+\n(/auth /enroll /policy /events\n/commands /reports /audit)"]
-        DB[("SQLite WAL\n(ogk_central.db)\nLưu tối đa 90 ngày")]
-        API <--> DB
+    subgraph Child["Máy Windows của trẻ"]
+        Tray["Tray UI"] <-->|"IPC · TCP 49152"| Agent["OGK Agent"]
+        Agent <--> Cache[("SQLite cục bộ")]
+        Agent -->|"Cập nhật luật"| DNS["DNS Proxy"]
+        Apps["Ứng dụng dùng DNS cục bộ"] -->|"UDP 53"| DNS
     end
-
-    ParentPhone["Điện thoại / Trình duyệt Phụ huynh\n(Mobile-first Web Dashboard)"]
-
-    SVC <-->|"HTTPS Heartbeat 60s\n+ WSS Lệnh khẩn (< 5s)"| API
-    ParentPhone <-->|"HTTPS + Cookie HttpOnly/Secure\n+ CSRF Protection"| API
+    Agent <-->|"HTTPS · heartbeat 60 giây"| API
+    API -->|"Lệnh qua WebSocket đã kết nối"| Agent
+    DNS -->|"Truy vấn cần phân giải"| Upstream["DNS bên ngoài"]
 ```
+
+| Bạn muốn tìm hiểu | Bắt đầu từ đâu |
+| --- | --- |
+| Khởi động Server và dựng Dashboard | [main.py](ogk-server/main.py) → [web/routes.py](ogk-server/web/routes.py) → [templates](ogk-server/web/templates/) |
+| Thay đổi thời gian hoặc quy tắc chặn | [Trang chính sách](ogk-server/web/templates/policy_editor.html) → [API chính sách](ogk-server/api/policy.py) → [bộ thực thi](ogk-agent/service/policy_enforcer.py) |
+| Xem hoạt động khi mất mạng | [Bộ nhớ cục bộ](ogk-agent/service/local_cache.py) → [đồng bộ](ogk-agent/service/sync_client.py) → [API sự kiện](ogk-server/api/events.py) |
+| Hiểu bộ lọc tên miền | [Hướng dẫn bật và thử bộ lọc](#bảo-vệ-web-thông-minh) · [DNS Proxy](ogk-agent/service/dns_proxy.py) |
+| Tra cứu các luồng, bảng dữ liệu, quyền và API | [Kiến trúc hệ thống](docs/KIEN_TRUC.md) · [Nhiệm vụ từng tệp](docs/DANH_MUC_TEP.md) |
 
 ---
 
@@ -62,15 +74,20 @@ pip install -r ogk-agent/requirements.txt
 ```
 
 ### Bước 2 — Khởi tạo chứng chỉ số TLS 1.2+ tự ký cho phòng Lab (Khoảng 1 phút)
+Nếu đã có cặp `server.crt` và `server.key` phù hợp, giữ nguyên và chuyển sang bước 3. Các lệnh tạo mới có thể ghi đè cặp chứng chỉ hiện tại.
+
 Nếu máy có Git Bash/OpenSSL có thể chạy `bash certs/generate_certs.sh`, hoặc chạy lệnh Python một dòng sau trên mọi máy Windows sạch (không cần cài thêm OpenSSL rời):
 ```powershell
 python -c "import os, ipaddress, datetime as dt; from cryptography import x509; from cryptography.x509.oid import NameOID; from cryptography.hazmat.primitives import hashes, serialization; from cryptography.hazmat.primitives.asymmetric import rsa; os.makedirs('certs', exist_ok=True); k=rsa.generate_private_key(65537, 2048); n=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, '127.0.0.1')]); now=dt.datetime.now(dt.timezone.utc); c=x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(k.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-dt.timedelta(minutes=5)).not_valid_after(now+dt.timedelta(days=365)).add_extension(x509.SubjectAlternativeName([x509.DNSName('localhost'), x509.IPAddress(ipaddress.IPv4Address('127.0.0.1'))]), False).sign(k, hashes.SHA256()); open('certs/server.key','wb').write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())); open('certs/server.crt','wb').write(c.public_bytes(serialization.Encoding.PEM)); print('Da tao certs/server.crt va certs/server.key thanh cong!')"
 ```
 
 ### Bước 3 — Nạp dữ liệu mẫu (`seed.py`) & Khởi chạy OGK-Server HTTPS (Khoảng 2 phút)
+Để xem giao diện, chỉ cần chạy đến hết bước này. Mật khẩu và khóa công khai bên dưới chỉ dùng cho dữ liệu giả lập trên máy cá nhân. Server hiện dùng cùng một khóa cho phiên đăng nhập và chữ ký chính sách. Xem [giới hạn triển khai](docs/KIEN_TRUC.md#van-hanh) trước khi thử trên mạng khác.
+
 ```powershell
+$env:OGK_HOST = "127.0.0.1"
 $env:OGK_JWT_SECRET = "ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit"
-cd ogk-server
+Set-Location ogk-server
 python seed.py
 python main.py
 ```
@@ -85,31 +102,38 @@ Sau khi chạy `python seed.py`, giảng viên có thể đăng nhập ngay tạ
   - **Thiết bị #2 (`Bé An` — `PC-PhongKhach`):** Minh họa mô hình `1 phụ huynh : n trẻ : m thiết bị`, kèm sẵn **mã ghép đôi 8 ký tự** (in trên màn hình khi chạy `seed.py`) để ghép nối thử ngay ở Bước 4.
 
 ### Bước 4 — Ghép nối & Chạy OGK-Agent + Tray UI trên máy Windows (Khoảng 5 phút)
-Mở **cửa sổ PowerShell thứ 2** (kích hoạt `.venv`) tại thư mục gốc dự án:
+**Chỉ thử trên máy Windows dành cho kiểm thử.** `--dry-run` bỏ qua thao tác khóa màn hình. Agent vẫn có thể đóng ứng dụng theo quy tắc và mở cổng DNS. Ví dụ dưới đây chạy Server, Agent và Tray trên cùng một máy.
+
+Mở **cửa sổ PowerShell thứ 2** tại thư mục gốc dự án.
 ```powershell
-$env:OGK_JWT_SECRET = "ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit"
-cd ogk-agent
+.\.venv\Scripts\Activate.ps1
+$env:OGK_POLICY_HMAC_SECRET = "ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit"
+Set-Location ogk-agent
 
 # 1. Ghép nối máy trẻ bằng mã 8 ký tự lấy từ Dashboard hoặc từ kết quả chạy seed.py:
-python installer/enroll_cli.py --server https://127.0.0.1:8443 --code <MA_8_KY_TU> --ca-cert ../certs/server.crt
+$maGhepNoi = Read-Host "Nhập mã ghép nối 8 ký tự"
+python installer/enroll_cli.py --server https://127.0.0.1:8443 --code $maGhepNoi --cert ../certs/server.crt
 
 # 2. Chạy tiến trình dịch vụ OGK-Agent ở chế độ Console trực quan để quan sát log:
-python service/win_service.py debug
+python service/win_service.py debug --dry-run
 ```
 Mở **cửa sổ PowerShell thứ 3** (quyền người dùng thông thường) để bật Giao diện Khay hệ thống & Màn hình minh bạch của trẻ:
 ```powershell
-cd ogk-agent
+.\.venv\Scripts\Activate.ps1
+Set-Location ogk-agent
 python tray_ui/main_tray.py
 ```
 
-### Bước 5 — (Tùy chọn Production) Đăng ký Windows Service tự phục hồi & Khóa quyền NTFS ACL (Khoảng 2 phút)
-Mở **PowerShell với quyền Administrator** tại `ogk-agent\installer`:
+### Bước 5 — Cài dịch vụ Windows trên máy thử nghiệm (tùy chọn)
+
+Dừng bản chạy `debug` trước. Trình cài đặt dùng `C:\ProgramData\OpenGuardKids`. Dữ liệu đã ghép trong `ogk-agent\agent_data` không tự chuyển sang đây. Kiểm tra `OGK_AGENT_DATA_DIR`, đường dẫn chứng chỉ và khóa ký trong môi trường của dịch vụ. Dùng mã mới nếu cần ghép lại. Mở PowerShell với quyền Administrator trong `ogk-agent\installer` và chạy riêng thao tác cần thiết.
+
 ```powershell
 # Cài đặt OGKAgentService (tự restart sau 5s nếu bị tắt) và khóa ACL thư mục C:\ProgramData\OpenGuardKids
 .\install_service.bat
 
 # Khi phụ huynh muốn gỡ cài đặt hợp pháp (yêu cầu mật khẩu phụ huynh & ghi sự kiện AGENT_UNINSTALLED):
-python uninstall_cli.py --server https://127.0.0.1:8443 --ca-cert ..\..\certs\server.crt
+python uninstall_cli.py --server https://127.0.0.1:8443 --cert ..\..\certs\server.crt
 ```
 
 ---
@@ -169,8 +193,8 @@ nslookup -type=A casino-jackpot.example 127.0.0.1
 Đứng tại thư mục gốc `openguard-kids`, chạy lần lượt các bộ kiểm thử độc lập (tự tạo CSDL tạm riêng, không ảnh hưởng dữ liệu thật):
 
 ```powershell
-# 1. Kiểm thử cục bộ Agent (6 kịch bản: Đếm giờ Monotonic, Quét App, Cache SQLite WAL, DNS Proxy)
-python ogk-agent/test_stage2_local.py
+# 1. Kiểm tra bộ đếm, lịch, DNS và SQLite. --no-gui bỏ qua bài mở và đóng Notepad thật.
+python ogk-agent/test_stage2_local.py --no-gui
 
 # 2. Kiểm thử đồng bộ & bảo vệ Giai đoạn 3 (15 kịch bản: 220 tên miền, Idle 5p, SHA-256 đổi tên .exe,
 #    Ân hạn 60s, Fail-Open 7 ngày, IPC Token, Chống trùng idempotency_key, SafeSearch & Miễn chặn NT6)
@@ -185,7 +209,14 @@ python tests/test_stage5_minh.py
 # 5. Kiểm thử Báo cáo Top 10, Xuất CSV, Nhật ký kiểm toán NT5, Seed Data & Đồng bộ IPC Giai đoạn 5
 python tests/test_stage5_quan.py
 
-# 6. Thực nghiệm đo hiệu năng Mục M4 (30 mẫu CPU/RAM Agent + 30 mẫu DNS p50/p95 + 30 mẫu áp dụng Policy)
+# 6. Kiểm tra lọc web và đồng bộ chính sách có chữ ký
+python tests/test_web_filter.py
+python tests/test_web_policy_sync.py
+```
+
+Chạy riêng phép đo M4 trên máy thử nghiệm khi muốn cập nhật tệp số liệu. Kiểm tra thay đổi trong `docs/m4_benchmark_results.json` trước khi đưa kết quả mới vào báo cáo.
+
+```powershell
 python tests/benchmark_m4_full.py
 ```
 
@@ -193,6 +224,8 @@ python tests/benchmark_m4_full.py
 
 ## 5. Danh Mục Tài Liệu Kỹ Thuật & Pháp Lý Trong `/docs`
 
+- [Kiến trúc hệ thống](docs/KIEN_TRUC.md) giải thích từng luồng chạy, quyền truy cập, API và nơi lưu dữ liệu.
+- [Danh mục từng tệp](docs/DANH_MUC_TEP.md) liên kết tới mã, tài nguyên giao diện, tài liệu và kiểm thử.
 - [`docs/PRIVACY.md`](docs/PRIVACY.md): Bảng ánh xạ toàn bộ trường dữ liệu $\leftrightarrow$ mục đích $\leftrightarrow$ thời hạn lưu 90 ngày $\leftrightarrow$ phân quyền xem, kèm **Phiên bản dành riêng cho học sinh tiểu học**.
 - [`docs/THREATMODEL.md`](docs/THREATMODEL.md): Phân tích mô hình mối đe dọa **STRIDE** ($\ge 8$ kịch bản, bao gồm *"chính trẻ là người tấn công"* và *"chống biến tướng thành stalkerware"*) kèm bảng đối chiếu **OWASP ASVS**.
 - [`docs/AI_USAGE.md`](docs/AI_USAGE.md): Khai báo minh bạch công cụ AI sử dụng ở từng phân hệ, phạm vi con người thiết kế và phương pháp kiểm chứng thực nghiệm.

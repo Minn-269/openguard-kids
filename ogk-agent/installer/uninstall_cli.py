@@ -10,6 +10,7 @@ MỤC TIÊU:
   - Sau khi được Server phê duyệt, công cụ mới tắt cơ chế tự khởi động lại của SCM,
     dừng và gỡ bỏ dịch vụ `OGKAgentService` cùng các tệp cấu hình cục bộ.
 """
+
 import argparse
 import getpass
 import json
@@ -17,7 +18,8 @@ import os
 import socket
 import subprocess
 import sys
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from collections.abc import Callable
+from typing import Any
 
 import httpx
 
@@ -41,12 +43,12 @@ DEFAULT_SERVICE_NAME = "OGKAgentService"
 PROGRAM_DATA_CONFIG_FILE = r"C:\ProgramData\OpenGuardKids\agent_config.json"
 
 
-def load_agent_config(config_path: Optional[str] = None) -> Dict[str, Any]:
+def load_agent_config(config_path: str | None = None) -> dict[str, Any]:
     """
     Đọc cấu hình ghép nối (`server_url`, `device_id`, `ca_cert_path`) từ `agent_config.json`.
     Tự động dò theo thứ tự: đường dẫn truyền vào -> `AGENT_CONFIG_FILE` -> `C:\\ProgramData\\OpenGuardKids`.
     """
-    candidates: List[str] = []
+    candidates: list[str] = []
     if config_path:
         candidates.append(config_path)
     candidates.extend([AGENT_CONFIG_FILE, PROGRAM_DATA_CONFIG_FILE])
@@ -68,11 +70,11 @@ def verify_parent_uninstall(
     server_url: str,
     username: str,
     password: str,
-    device_id: Optional[int] = None,
-    ca_cert_path: Optional[str] = None,
+    device_id: int | None = None,
+    ca_cert_path: str | None = None,
     reason: str = "Phụ huynh chủ động gỡ cài đặt OGK-Agent",
     timeout: float = 10.0,
-) -> Tuple[bool, str, Dict[str, Any]]:
+) -> tuple[bool, str, dict[str, Any]]:
     """
     Gửi yêu cầu HTTPS POST tới `{server_url}/auth/verify-uninstall` để xác thực phụ huynh
     và ghi sự kiện `AGENT_UNINSTALLED` vào Audit Log phía máy chủ.
@@ -82,9 +84,7 @@ def verify_parent_uninstall(
     if not clean_url:
         return False, "Thiếu địa chỉ OGK-Server (--server hoặc agent_config.json).", {}
 
-    verify_ssl: Any = (
-        ca_cert_path if (ca_cert_path and os.path.exists(ca_cert_path)) else False
-    )
+    verify_ssl: Any = ca_cert_path if (ca_cert_path and os.path.exists(ca_cert_path)) else False
     payload = {
         "username": username.strip(),
         "password": password,
@@ -120,7 +120,7 @@ def stop_and_remove_service(
     service_name: str = DEFAULT_SERVICE_NAME,
     dry_run: bool = False,
     command_runner: Callable[..., Any] = subprocess.run,
-) -> List[Tuple[str, int]]:
+) -> list[tuple[str, int]]:
     """
     Thực thi trình tự dừng và gỡ bỏ Windows Service an toàn sau khi phụ huynh đã xác thực:
       1. Vô hiệu hóa cơ chế SCM Recovery (`sc.exe failure ... reset= 0 actions= ""`)
@@ -130,13 +130,19 @@ def stop_and_remove_service(
     """
     win_service_script = os.path.join(_AGENT_DIR, "service", "win_service.py")
     commands = [
-        (["sc.exe", "failure", service_name, "reset=", "0", "actions=", ""], "Tắt SCM auto-restart"),
+        (
+            ["sc.exe", "failure", service_name, "reset=", "0", "actions=", ""],
+            "Tắt SCM auto-restart",
+        ),
         (["sc.exe", "stop", service_name], f"Dừng dịch vụ {service_name}"),
-        ([sys.executable, win_service_script, "remove"], f"Gỡ dịch vụ qua pywin32 ({service_name})"),
+        (
+            [sys.executable, win_service_script, "remove"],
+            f"Gỡ dịch vụ qua pywin32 ({service_name})",
+        ),
         (["sc.exe", "delete", service_name], f"Xóa đăng ký SCM ({service_name})"),
     ]
 
-    results: List[Tuple[str, int]] = []
+    results: list[tuple[str, int]] = []
     for cmd, desc in commands:
         if dry_run:
             print(f"[Uninstall][DRY-RUN] {desc}: {' '.join(cmd)}")
@@ -156,10 +162,10 @@ def stop_and_remove_service(
 
 
 def cleanup_local_files(
-    config_path: Optional[str],
+    config_path: str | None,
     purge_data: bool = False,
     dry_run: bool = False,
-) -> List[str]:
+) -> list[str]:
     """Xóa tệp cấu hình Token (`agent_config.json`, `ipc_token.txt`) và tùy chọn xóa `agent_cache.db`."""
     if not config_path:
         return []
@@ -178,7 +184,7 @@ def cleanup_local_files(
             ]
         )
 
-    removed: List[str] = []
+    removed: list[str] = []
     for path in targets:
         if not os.path.exists(path):
             continue
@@ -196,12 +202,12 @@ def cleanup_local_files(
 
 
 def run_uninstall(
-    server_url: Optional[str] = None,
-    device_id: Optional[int] = None,
-    ca_cert_path: Optional[str] = None,
-    config_path: Optional[str] = None,
-    username: Optional[str] = None,
-    password: Optional[str] = None,
+    server_url: str | None = None,
+    device_id: int | None = None,
+    ca_cert_path: str | None = None,
+    config_path: str | None = None,
+    username: str | None = None,
+    password: str | None = None,
     reason: str = "Phụ huynh chủ động gỡ cài đặt OGK-Agent",
     service_name: str = DEFAULT_SERVICE_NAME,
     purge_data: bool = False,
@@ -222,7 +228,9 @@ def run_uninstall(
     print("  OpenGuard Kids — Gỡ cài đặt hợp pháp (Yêu cầu mật khẩu Phụ huynh)  ")
     print("======================================================================")
     print(f"  Máy chủ xác thực : {resolved_server}")
-    print(f"  Device ID        : {resolved_device_id if resolved_device_id is not None else '(chưa rõ)'}")
+    print(
+        f"  Device ID        : {resolved_device_id if resolved_device_id is not None else '(chưa rõ)'}"
+    )
 
     parent_user = (username or "").strip()
     if not parent_user:
@@ -261,11 +269,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Gỡ cài đặt hợp pháp OGK-Agent Service (yêu cầu mật khẩu phụ huynh & ghi Audit Log)."
     )
-    parser.add_argument("--server", default=None, help="URL OGK-Server (VD: https://192.168.1.10:8443)")
+    parser.add_argument(
+        "--server", default=None, help="URL OGK-Server (VD: https://192.168.1.10:8443)"
+    )
     parser.add_argument("--device-id", type=int, default=None, help="ID thiết bị cần gỡ cài đặt")
     parser.add_argument("--cert", default=None, help="Đường dẫn chứng chỉ TLS của OGK-Server")
     parser.add_argument("--config", default=None, help="Đường dẫn tệp agent_config.json")
-    parser.add_argument("--username", default=None, help="Tên đăng nhập phụ huynh (bỏ trống để nhập tay)")
+    parser.add_argument(
+        "--username", default=None, help="Tên đăng nhập phụ huynh (bỏ trống để nhập tay)"
+    )
     parser.add_argument(
         "--reason",
         default="Phụ huynh chủ động gỡ cài đặt OGK-Agent",

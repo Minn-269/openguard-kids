@@ -32,6 +32,12 @@ import tempfile
 import time
 import uuid
 
+# Đảm bảo lưu lượng kiểm thử loopback 127.0.0.1 không đi qua proxy hệ thống
+for _proxy_var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+    os.environ.pop(_proxy_var, None)
+os.environ["NO_PROXY"] = "127.0.0.1,localhost"
+os.environ["no_proxy"] = "127.0.0.1,localhost"
+
 # --- Thiết lập đường dẫn import ---
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.dirname(TESTS_DIR)
@@ -88,12 +94,7 @@ def _find_free_tcp_port() -> int:
 
 
 def _ensure_tls_cert(tmp_dir: str):
-    """Sử dụng certs/server.crt nếu đã có, hoặc tự sinh chứng chỉ TLS tạm có SAN 127.0.0.1 cho phiên test."""
-    repo_cert = os.path.join(ROOT_DIR, "certs", "server.crt")
-    repo_key = os.path.join(ROOT_DIR, "certs", "server.key")
-    if os.path.exists(repo_cert) and os.path.exists(repo_key):
-        return repo_cert, repo_key
-
+    """Luôn tự sinh chứng chỉ TLS tạm có SAN 127.0.0.1 cho phiên test (tránh phụ thuộc cert cục bộ hết hạn/lệch IP)."""
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -516,6 +517,7 @@ def main():
     try:
         # Chờ OGK-Server HTTPS/WSS khởi chạy xong
         ready = False
+        last_err = None
         for _ in range(35):
             time.sleep(0.3)
             try:
@@ -523,10 +525,17 @@ def main():
                 if r.status_code == 200:
                     ready = True
                     break
+                last_err = f"HTTP {r.status_code}"
+            except Exception as exc:
+                last_err = f"{type(exc).__name__}: {exc}"
+        if not ready:
+            server_proc.terminate()
+            out_txt = ""
+            try:
+                out_txt = server_proc.communicate(timeout=2)[0]
             except Exception:
                 pass
-        if not ready:
-            raise RuntimeError(f"Không thể khởi chạy OGK-Server tại {https_url}")
+            raise RuntimeError(f"Không thể khởi chạy OGK-Server tại {https_url} (last_err={last_err}) | server_out={out_txt[:600]}")
 
         # Khởi tạo tài khoản Phụ huynh A + ghép nối thiết bị mẫu
         parent_username = f"parent_gd4_{uuid.uuid4().hex[:5]}"

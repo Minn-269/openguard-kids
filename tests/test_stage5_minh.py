@@ -16,14 +16,14 @@ MỤC TIÊU: Kiểm thử tự động toàn bộ các hạng mục Giai đoạn
 Cách chạy (từ thư mục gốc dự án openguard-kids):
     python tests/test_stage5_minh.py
 """
-from datetime import datetime, timedelta
+
 import json
 import os
 import shutil
-import socket
 import sys
 import tempfile
 import uuid
+from datetime import datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -55,30 +55,31 @@ from fastapi.testclient import TestClient  # noqa: E402
 _ORIG_CWD = os.getcwd()
 os.chdir(SERVER_DIR)
 try:
-    from main import app as server_app  # noqa: E402
-    from core.config import _resolve_jwt_secret, settings  # noqa: E402
-    from core.database import SessionLocal, engine as server_engine, init_db  # noqa: E402
-    from core.rate_limit import (  # noqa: E402
+    from api.deps import (
+        ROLE_ADMIN,
+        ROLE_CHILD_VIEW,
+        ROLE_PARENT,
+        AuthPrincipal,
+        ensure_device_access,
+    )
+    from core.config import _resolve_jwt_secret, settings
+    from core.database import SessionLocal, init_db
+    from core.database import engine as server_engine
+    from core.rate_limit import (
         _account_lockouts,
         _request_history,
         clear_account_lockouts,
     )
-    from core.security import (  # noqa: E402
+    from core.security import (
         clear_revoked_tokens,
         decode_parent_jwt,
         hash_password,
         verify_password,
     )
-    from api.deps import (  # noqa: E402
-        AuthPrincipal,
-        ROLE_ADMIN,
-        ROLE_CHILD_VIEW,
-        ROLE_PARENT,
-        ensure_device_access,
-    )
-    from models.audit_log import AuditLog  # noqa: E402
-    from models.device import Device  # noqa: E402
-    from models.parent import Parent  # noqa: E402
+    from main import app as server_app
+    from models.audit_log import AuditLog
+    from models.device import Device
+    from models.parent import Parent
 finally:
     os.chdir(_ORIG_CWD)
 
@@ -87,7 +88,6 @@ from installer.uninstall_cli import (  # noqa: E402
     load_agent_config,
     run_uninstall,
     stop_and_remove_service,
-    verify_parent_uninstall,
 )
 from service.ipc_server import LocalIPCServer  # noqa: E402
 from tray_ui.views.transparency_window import (  # noqa: E402
@@ -167,7 +167,9 @@ def _enroll_device(bearer_token: str, child_name: str = "Bé Minh"):
 # Test 01: Cấu hình bảo mật F5 trong config.py
 # ==============================================================================
 def test_01_config_f5_hardening():
-    check(settings.ACCESS_TOKEN_EXPIRE_MINUTES == 720, "ACCESS_TOKEN_EXPIRE_MINUTES == 720 (12 giờ)")
+    check(
+        settings.ACCESS_TOKEN_EXPIRE_MINUTES == 720, "ACCESS_TOKEN_EXPIRE_MINUTES == 720 (12 giờ)"
+    )
     check(settings.COOKIE_SECURE is True, "COOKIE_SECURE mặc định == True")
     check(settings.MIN_PASSWORD_LENGTH == 10, "MIN_PASSWORD_LENGTH == 10")
     check(settings.MAX_FAILED_LOGIN_ATTEMPTS == 5, "MAX_FAILED_LOGIN_ATTEMPTS == 5")
@@ -202,19 +204,32 @@ def test_02_scrypt_and_password_policy():
     hashed = hash_password(long_pw)
     check(hashed.startswith("$scrypt$"), f"Chuỗi băm dùng thuật toán scrypt ({hashed[:24]}...)")
     check(verify_password(long_pw, hashed) is True, "verify_password đúng với mật khẩu > 72 byte")
-    check(verify_password(long_pw + "x", hashed) is False, "Phân biệt chính xác ký tự sau byte thứ 72")
-    check(verify_password("any", "invalid-hash-format") is False, "Hash lỗi định dạng trả False an toàn")
+    check(
+        verify_password(long_pw + "x", hashed) is False, "Phân biệt chính xác ký tự sau byte thứ 72"
+    )
+    check(
+        verify_password("any", "invalid-hash-format") is False,
+        "Hash lỗi định dạng trả False an toàn",
+    )
 
     # Mật khẩu 9 ký tự phải bị từ chối khi đăng ký
     r_short = HTTPS_CLIENT.post(
         "/auth/register",
-        json={"username": f"short_{uuid.uuid4().hex[:6]}", "password": "123456789", "full_name": "Test"},
+        json={
+            "username": f"short_{uuid.uuid4().hex[:6]}",
+            "password": "123456789",
+            "full_name": "Test",
+        },
     )
     check(r_short.status_code == 400, "Đăng ký mật khẩu 9 ký tự (< 10) -> bị từ chối HTTP 400")
 
     r_ok = HTTPS_CLIENT.post(
         "/auth/register",
-        json={"username": f"valid_{uuid.uuid4().hex[:6]}", "password": "1234567890", "full_name": "Test"},
+        json={
+            "username": f"valid_{uuid.uuid4().hex[:6]}",
+            "password": "1234567890",
+            "full_name": "Test",
+        },
     )
     check(r_ok.status_code == 201, "Đăng ký mật khẩu đúng 10 ký tự -> thành công HTTP 201")
 
@@ -235,25 +250,34 @@ def test_03_account_lockout_15_minutes():
     # 4 lần sai đầu tiên -> HTTP 401
     for attempt in range(1, 5):
         _request_history.clear()
-        r = HTTPS_CLIENT.post("/auth/login", json={"username": username, "password": "SaiMatKhau123"})
+        r = HTTPS_CLIENT.post(
+            "/auth/login", json={"username": username, "password": "SaiMatKhau123"}
+        )
         check(r.status_code == 401, f"Đăng nhập sai lần {attempt}/5 -> HTTP 401")
 
     # Lần sai thứ 5 -> Khóa tạm 15 phút (HTTP 423 Locked + Retry-After)
     _request_history.clear()
     r5 = HTTPS_CLIENT.post("/auth/login", json={"username": username, "password": "SaiMatKhau123"})
     check(r5.status_code == 423, "Đăng nhập sai lần 5/5 -> khóa tạm tài khoản HTTP 423 Locked")
-    check("retry-after" in {k.lower() for k in r5.headers.keys()}, "Trả kèm header Retry-After")
+    check("retry-after" in {k.lower() for k in r5.headers}, "Trả kèm header Retry-After")
 
     # Dù nhập ĐÚNG mật khẩu khi đang bị khóa -> vẫn từ chối HTTP 423
     _request_history.clear()
-    r_while_locked = HTTPS_CLIENT.post("/auth/login", json={"username": username, "password": correct_pw})
-    check(r_while_locked.status_code == 423, "Nhập đúng mật khẩu trong thời gian khóa 15p -> vẫn HTTP 423")
+    r_while_locked = HTTPS_CLIENT.post(
+        "/auth/login", json={"username": username, "password": correct_pw}
+    )
+    check(
+        r_while_locked.status_code == 423,
+        "Nhập đúng mật khẩu trong thời gian khóa 15p -> vẫn HTTP 423",
+    )
 
     # Kiểm tra AuditLog có ghi PARENT_ACCOUNT_LOCKED
     with SessionLocal() as db:
         lock_log = (
             db.query(AuditLog)
-            .filter(AuditLog.action == "PARENT_ACCOUNT_LOCKED", AuditLog.actor == f"Parent:{username}")
+            .filter(
+                AuditLog.action == "PARENT_ACCOUNT_LOCKED", AuditLog.actor == f"Parent:{username}"
+            )
             .first()
         )
         check(lock_log is not None, "AuditLog đã ghi nhận sự kiện PARENT_ACCOUNT_LOCKED")
@@ -262,7 +286,9 @@ def test_03_account_lockout_15_minutes():
     _account_lockouts[username.lower()]["locked_until"] = datetime.utcnow() - timedelta(seconds=1)
     _request_history.clear()
     r_after = HTTPS_CLIENT.post("/auth/login", json={"username": username, "password": correct_pw})
-    check(r_after.status_code == 200, "Sau khi hết 15 phút khóa -> đăng nhập đúng thành công HTTP 200")
+    check(
+        r_after.status_code == 200, "Sau khi hết 15 phút khóa -> đăng nhập đúng thành công HTTP 200"
+    )
 
 
 # ==============================================================================
@@ -285,7 +311,10 @@ def test_04_jwt_12h_cookie_flags_and_logout_revocation():
     check("secure" in access_cookie_hdr.lower(), "Cookie access_token có cờ Secure")
     check("samesite=lax" in access_cookie_hdr.lower(), "Cookie access_token có cờ SameSite=Lax")
     check("secure" in csrf_cookie_hdr.lower(), "Cookie ogk_csrf_token có cờ Secure")
-    check("httponly" not in csrf_cookie_hdr.lower(), "Cookie ogk_csrf_token cho JS đọc để gửi X-CSRF-Token")
+    check(
+        "httponly" not in csrf_cookie_hdr.lower(),
+        "Cookie ogk_csrf_token cho JS đọc để gửi X-CSRF-Token",
+    )
 
     payload = decode_parent_jwt(token)
     check(payload is not None and bool(payload.get("jti")), "JWT có trường jti duy nhất")
@@ -299,7 +328,10 @@ def test_04_jwt_12h_cookie_flags_and_logout_revocation():
 
     # Gọi /auth/logout -> thu hồi phiên phía máy chủ
     r_logout = HTTPS_CLIENT.post("/auth/logout", headers={"Authorization": f"Bearer {token}"})
-    check(r_logout.status_code == 200 and r_logout.json().get("revoked") is True, "POST /auth/logout thu hồi phiên thành công")
+    check(
+        r_logout.status_code == 200 and r_logout.json().get("revoked") is True,
+        "POST /auth/logout thu hồi phiên thành công",
+    )
 
     # Tái sử dụng token cũ sau logout -> bị chặn HTTP 401
     r_me_after = HTTPS_CLIENT.get("/auth/me", headers={"Authorization": f"Bearer {token}"})
@@ -354,7 +386,10 @@ def test_05_csrf_protection_for_cookie_writes():
         headers={"X-Requested-With": "XMLHttpRequest"},
         json={"weekday_quota_minutes": 65},
     )
-    check(r_good_xrw.status_code == 200, "Cookie PUT có X-Requested-With cùng nguồn -> thành công HTTP 200")
+    check(
+        r_good_xrw.status_code == 200,
+        "Cookie PUT có X-Requested-With cùng nguồn -> thành công HTTP 200",
+    )
 
 
 # ==============================================================================
@@ -381,7 +416,10 @@ def test_06_three_roles_rbac():
         "/auth/child-view-token",
         headers={"X-Device-Id": str(device_id), "X-Agent-Token": agent_token},
     )
-    check(r_cv.status_code == 200 and r_cv.json().get("role") == ROLE_CHILD_VIEW, "Cấp JWT vai trò 'child-view' thành công")
+    check(
+        r_cv.status_code == 200 and r_cv.json().get("role") == ROLE_CHILD_VIEW,
+        "Cấp JWT vai trò 'child-view' thành công",
+    )
     child_jwt = r_cv.json()["access_token"]
 
     # child-view KHÔNG ĐƯỢC sửa chính sách (HTTP 403)
@@ -390,30 +428,44 @@ def test_06_three_roles_rbac():
         headers={"Authorization": f"Bearer {child_jwt}"},
         json={"weekday_quota_minutes": 999},
     )
-    check(r_child_put.status_code == 403, "Vai trò 'child-view' bị chặn khi gọi PUT /policy (HTTP 403)")
+    check(
+        r_child_put.status_code == 403,
+        "Vai trò 'child-view' bị chặn khi gọi PUT /policy (HTTP 403)",
+    )
 
     # Vai trò admin cấu hình qua OGK_ADMIN_USERNAMES=admin_ogk
     _request_history.clear()
     r_reg_admin = HTTPS_CLIENT.post(
         "/auth/register",
-        json={"username": "admin_ogk", "password": "AdminPassword2026!", "full_name": "Quản trị viên"},
+        json={
+            "username": "admin_ogk",
+            "password": "AdminPassword2026!",
+            "full_name": "Quản trị viên",
+        },
     )
-    check(r_reg_admin.status_code == 201 and r_reg_admin.json().get("role") == ROLE_ADMIN, "Tài khoản admin_ogk mang vai trò 'admin'")
+    check(
+        r_reg_admin.status_code == 201 and r_reg_admin.json().get("role") == ROLE_ADMIN,
+        "Tài khoản admin_ogk mang vai trò 'admin'",
+    )
     r_login_admin = HTTPS_CLIENT.post(
         "/auth/login",
         json={"username": "admin_ogk", "password": "AdminPassword2026!"},
     )
-    check(r_login_admin.status_code == 200 and r_login_admin.json().get("role") == ROLE_ADMIN, "Đăng nhập admin nhận JWT role='admin'")
+    check(
+        r_login_admin.status_code == 200 and r_login_admin.json().get("role") == ROLE_ADMIN,
+        "Đăng nhập admin nhận JWT role='admin'",
+    )
 
     # Kiểm tra trực tiếp hàm ensure_device_access cho đủ 3 vai trò
     fake_parent_a = Parent(id=10, username="pa", password_hash="x", full_name="A")
-    fake_parent_b = Parent(id=20, username="pb", password_hash="x", full_name="B")
     fake_dev_1 = Device(id=1, parent_id=10, child_name="Con A")
     fake_dev_2 = Device(id=2, parent_id=20, child_name="Con B")
 
     p_admin = AuthPrincipal(role=ROLE_ADMIN, username="admin_ogk")
     p_parent_a = AuthPrincipal(role=ROLE_PARENT, username="pa", parent=fake_parent_a)
-    p_child_1 = AuthPrincipal(role=ROLE_CHILD_VIEW, username="Con A", device=fake_dev_1, device_id=1)
+    p_child_1 = AuthPrincipal(
+        role=ROLE_CHILD_VIEW, username="Con A", device=fake_dev_1, device_id=1
+    )
 
     ensure_device_access(p_admin, fake_dev_2, write=True)
     ensure_device_access(p_parent_a, fake_dev_1, write=True)
@@ -421,9 +473,18 @@ def test_06_three_roles_rbac():
     check(True, "admin đọc/ghi mọi máy, parent quản lý máy mình, child-view đọc máy mình")
 
     for label, fn in (
-        ("parent A sửa máy B (IDOR)", lambda: ensure_device_access(p_parent_a, fake_dev_2, write=True)),
-        ("child-view ghi máy mình", lambda: ensure_device_access(p_child_1, fake_dev_1, write=True)),
-        ("child-view đọc máy khác", lambda: ensure_device_access(p_child_1, fake_dev_2, write=False)),
+        (
+            "parent A sửa máy B (IDOR)",
+            lambda: ensure_device_access(p_parent_a, fake_dev_2, write=True),
+        ),
+        (
+            "child-view ghi máy mình",
+            lambda: ensure_device_access(p_child_1, fake_dev_1, write=True),
+        ),
+        (
+            "child-view đọc máy khác",
+            lambda: ensure_device_access(p_child_1, fake_dev_2, write=False),
+        ),
     ):
         denied = False
         try:
@@ -470,15 +531,24 @@ def test_07_lawful_uninstall_flow():
             "reason": "Đổi sang máy tính học tập mới",
         },
     )
-    check(r_ok.status_code == 200 and r_ok.json().get("authorized") is True, "Đúng mật khẩu -> authorized=True")
-    check(r_ok.json().get("token_revoked") is True, "Đã thu hồi agent_token của thiết bị khi gỡ cài đặt")
+    check(
+        r_ok.status_code == 200 and r_ok.json().get("authorized") is True,
+        "Đúng mật khẩu -> authorized=True",
+    )
+    check(
+        r_ok.json().get("token_revoked") is True,
+        "Đã thu hồi agent_token của thiết bị khi gỡ cài đặt",
+    )
 
     # Token Agent cũ phải mất hiệu lực ngay lập tức
     r_old_agent = HTTPS_CLIENT.get(
         "/auth/me",
         headers={"X-Device-Id": str(device_id), "X-Agent-Token": agent_token},
     )
-    check(r_old_agent.status_code == 403, "agent_token cũ không còn dùng được sau khi gỡ cài đặt (HTTP 403)")
+    check(
+        r_old_agent.status_code == 403,
+        "agent_token cũ không còn dùng được sau khi gỡ cài đặt (HTTP 403)",
+    )
 
     # AuditLog phải có bản ghi AGENT_UNINSTALLED
     with SessionLocal() as db:
@@ -503,12 +573,18 @@ def test_07_lawful_uninstall_flow():
     check(loaded.get("device_id") == device_id, "load_agent_config đọc đúng device_id")
 
     steps = stop_and_remove_service(dry_run=True)
-    check(len(steps) == 4 and all(code == 0 for _, code in steps), "stop_and_remove_service(dry_run=True) chạy đủ 4 bước")
+    check(
+        len(steps) == 4 and all(code == 0 for _, code in steps),
+        "stop_and_remove_service(dry_run=True) chạy đủ 4 bước",
+    )
 
     removed = cleanup_local_files(cfg_path, purge_data=False, dry_run=True)
     check(cfg_path in removed, "cleanup_local_files(dry_run=True) xác định đúng tệp cần dọn")
 
-    with patch("installer.uninstall_cli.verify_parent_uninstall", return_value=(True, "OK", {"authorized": True})):
+    with patch(
+        "installer.uninstall_cli.verify_parent_uninstall",
+        return_value=(True, "OK", {"authorized": True}),
+    ):
         code = run_uninstall(
             config_path=cfg_path,
             username=username_a,
@@ -568,10 +644,15 @@ def test_09_nt5_ipc_and_transparency_helpers():
         token_file_path=token_file,
     )
     raw_resp = ipc_offline.handle_client_request(
-        json.dumps({"token": ipc_offline.local_token, "action": "GET_NT5_SERVER_DATA", "payload": {}})
+        json.dumps(
+            {"token": ipc_offline.local_token, "action": "GET_NT5_SERVER_DATA", "payload": {}}
+        )
     )
     parsed = json.loads(raw_resp)
-    check(parsed.get("ok") is True and parsed.get("online") is False, "GET_NT5_SERVER_DATA chế độ offline trả ok=True, online=False")
+    check(
+        parsed.get("ok") is True and parsed.get("online") is False,
+        "GET_NT5_SERVER_DATA chế độ offline trả ok=True, online=False",
+    )
 
     # 2. Chế độ Online (mock httpx.Client trả về dữ liệu giống Server /reports & /audit)
     class _FakeSyncClient:
@@ -625,21 +706,39 @@ def test_09_nt5_ipc_and_transparency_helpers():
     )
     with patch("httpx.Client", return_value=fake_http_client):
         raw_online = ipc_online.handle_client_request(
-            json.dumps({"token": ipc_online.local_token, "action": "GET_NT5_SERVER_DATA", "payload": {"page": 1}})
+            json.dumps(
+                {
+                    "token": ipc_online.local_token,
+                    "action": "GET_NT5_SERVER_DATA",
+                    "payload": {"page": 1},
+                }
+            )
         )
     parsed_on = json.loads(raw_online)
-    check(parsed_on.get("ok") is True and parsed_on.get("online") is True, "GET_NT5_SERVER_DATA online trả ok=True, online=True")
-    check(parsed_on["report_summary"]["weekly_total_minutes"] == 210, "Nhận đúng báo cáo tuần từ /reports/{id}/summary")
+    check(
+        parsed_on.get("ok") is True and parsed_on.get("online") is True,
+        "GET_NT5_SERVER_DATA online trả ok=True, online=True",
+    )
+    check(
+        parsed_on["report_summary"]["weekly_total_minutes"] == 210,
+        "Nhận đúng báo cáo tuần từ /reports/{id}/summary",
+    )
     check(len(parsed_on["audit_logs"]) == 1, "Nhận đúng bản ghi Audit Log từ /audit")
 
     # 3. Kiểm tra các hàm xử lý dữ liệu trong transparency_window.py
     highlights = extract_server_report_highlights(mock_report)
-    check(highlights["has_data"] is True and highlights["weekly_total_minutes"] == 210, "extract_server_report_highlights tính đúng tổng tuần")
+    check(
+        highlights["has_data"] is True and highlights["weekly_total_minutes"] == 210,
+        "extract_server_report_highlights tính đúng tổng tuần",
+    )
     check("code.exe (80 phút)" in highlights["top_apps"], "Định dạng đúng Top App kèm số phút")
     check("tiktok.com (5 lần)" in highlights["top_domains"], "Định dạng đúng Top Domain kèm số lần")
 
     child_entry = format_server_audit_entry_for_child(mock_audit["items"][0])
-    check("Bố mẹ cập nhật quy tắc" in child_entry["action"], "Dịch mã UPDATE_POLICY sang ngôn ngữ thân thiện cho trẻ")
+    check(
+        "Bố mẹ cập nhật quy tắc" in child_entry["action"],
+        "Dịch mã UPDATE_POLICY sang ngôn ngữ thân thiện cho trẻ",
+    )
     check("Parent:me_an" in child_entry["detail"], "Giữ nguyên thông tin người thực hiện (NT5)")
 
     merged = merge_nt5_audit_logs(
@@ -655,7 +754,10 @@ def test_09_nt5_ipc_and_transparency_helpers():
             return parsed_on
 
     fetched = fetch_nt5_server_data(ipc_client=_FakeIPCClient())
-    check(fetched["online"] is True and len(fetched["audit_logs"]) == 1, "fetch_nt5_server_data hoạt động chuẩn qua IPC")
+    check(
+        fetched["online"] is True and len(fetched["audit_logs"]) == 1,
+        "fetch_nt5_server_data hoạt động chuẩn qua IPC",
+    )
 
 
 # ==============================================================================
@@ -671,13 +773,22 @@ def test_10_security_docs_completeness():
         tm_text = f.read()
     for i in range(1, 9):
         check(f"| **T0{i}** |" in tm_text, f"THREATMODEL.md chứa mối đe dọa T0{i} (>= 8 STRIDE)")
-    check("Stalkerware" in tm_text and "Chính trẻ" in tm_text, "THREATMODEL.md bao phủ đủ kịch bản 'chính trẻ' & 'stalkerware'")
+    check(
+        "Stalkerware" in tm_text and "Chính trẻ" in tm_text,
+        "THREATMODEL.md bao phủ đủ kịch bản 'chính trẻ' & 'stalkerware'",
+    )
     check("OWASP ASVS" in tm_text, "THREATMODEL.md chứa checklist OWASP ASVS")
 
     with open(m3_m5_path, "r", encoding="utf-8") as f:
         m3_m5_text = f.read()
-    check("MỤC M3" in m3_m5_text and "MỤC M5" in m3_m5_text, "BaoCaoKyThuatMang_M3_M5.md đủ cả Mục M3 và Mục M5")
-    check("Kịch bản 1" in m3_m5_text and "Kịch bản 2" in m3_m5_text and "Kịch bản 3" in m3_m5_text, "Mục M5 trình bày đủ 3 kịch bản chịu lỗi")
+    check(
+        "MỤC M3" in m3_m5_text and "MỤC M5" in m3_m5_text,
+        "BaoCaoKyThuatMang_M3_M5.md đủ cả Mục M3 và Mục M5",
+    )
+    check(
+        "Kịch bản 1" in m3_m5_text and "Kịch bản 2" in m3_m5_text and "Kịch bản 3" in m3_m5_text,
+        "Mục M5 trình bày đủ 3 kịch bản chịu lỗi",
+    )
 
 
 def main() -> None:
@@ -686,13 +797,28 @@ def main() -> None:
         ("Test 01: Cấu hình bảo mật F5 (config.py)", test_01_config_f5_hardening),
         ("Test 02: Băm scrypt & mật khẩu >= 10 ký tự", test_02_scrypt_and_password_policy),
         ("Test 03: Khóa tạm tài khoản 15 phút sau 5 lần sai", test_03_account_lockout_15_minutes),
-        ("Test 04: JWT 12h, Cookie Secure/HttpOnly & Logout Revocation", test_04_jwt_12h_cookie_flags_and_logout_revocation),
-        ("Test 05: Chống tấn công CSRF cho Cookie Writes", test_05_csrf_protection_for_cookie_writes),
+        (
+            "Test 04: JWT 12h, Cookie Secure/HttpOnly & Logout Revocation",
+            test_04_jwt_12h_cookie_flags_and_logout_revocation,
+        ),
+        (
+            "Test 05: Chống tấn công CSRF cho Cookie Writes",
+            test_05_csrf_protection_for_cookie_writes,
+        ),
         ("Test 06: Phân quyền RBAC 3 vai trò & Anti-IDOR", test_06_three_roles_rbac),
-        ("Test 07: Gỡ cài đặt hợp pháp (uninstall_cli + /auth/verify-uninstall)", test_07_lawful_uninstall_flow),
+        (
+            "Test 07: Gỡ cài đặt hợp pháp (uninstall_cli + /auth/verify-uninstall)",
+            test_07_lawful_uninstall_flow,
+        ),
         ("Test 08: Script install_service.bat & set_acl.ps1", test_08_installer_and_acl_scripts),
-        ("Test 09: Đồng bộ NT5 qua IPC & Transparency Window Helpers", test_09_nt5_ipc_and_transparency_helpers),
-        ("Test 10: Hoàn thiện docs/THREATMODEL.md & Phụ lục M3/M5", test_10_security_docs_completeness),
+        (
+            "Test 09: Đồng bộ NT5 qua IPC & Transparency Window Helpers",
+            test_09_nt5_ipc_and_transparency_helpers,
+        ),
+        (
+            "Test 10: Hoàn thiện docs/THREATMODEL.md & Phụ lục M3/M5",
+            test_10_security_docs_completeness,
+        ),
     ]
 
     try:

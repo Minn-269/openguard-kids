@@ -7,11 +7,7 @@ MỤC TIÊU: Bộ não trung tâm trên máy trẻ, kết hợp kiểm tra chữ
           cơ chế hết hạn chính sách (Fail-open sau 7 ngày mất kết nối)
           và điều phối ScreenTimeCounter + AppController + DNSProxy.
 """
-import logging
-from datetime import datetime
-import hashlib
-import hmac
-import json
+
 import logging
 import math
 import os
@@ -19,7 +15,8 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any
 
 _AGENT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 _ROOT_DIR = os.path.dirname(_AGENT_DIR)
@@ -27,6 +24,7 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from shared.policy_signing import normalize_policy, verify_policy
 from shared.web_policy import approved_host
 
 try:
@@ -52,7 +50,7 @@ DEFAULT_FAIL_OPEN_WEEKEND_QUOTA = 180
 logger = logging.getLogger("OGKPolicyEnforcer")
 
 
-def _get_warning_thresholds() -> List[int]:
+def _get_warning_thresholds() -> list[int]:
     """
     Lấy danh sách mốc cảnh báo phút còn lại (mặc định [10, 5, 1] theo F1).
     Tự động đọc từ `shared.constants.WARNING_THRESHOLDS_MINUTES` ngay khi GĐ3 hợp nhất.
@@ -63,17 +61,6 @@ def _get_warning_thresholds() -> List[int]:
     return [10, 5, 1]
 
 
-def _normalize_for_signing(value: Any) -> Any:
-    """Chuyển đổi đệ quy các đối tượng Pydantic sang dict/list chuẩn JSON giống phía Server."""
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, dict):
-        return {k: _normalize_for_signing(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_normalize_for_signing(item) for item in value]
-    return value
-
-
 class PolicyEnforcer:
     def __init__(
         self,
@@ -82,8 +69,8 @@ class PolicyEnforcer:
         app_controller,
         dns_proxy,
         ipc_server,
-        hmac_secret: Optional[str] = None,
-        grace_period_seconds: Optional[int] = None,
+        hmac_secret: str | None = None,
+        grace_period_seconds: int | None = None,
         max_offline_days: int = DEFAULT_POLICY_MAX_OFFLINE_DAYS,
         sync_client=None,
     ):
@@ -102,25 +89,25 @@ class PolicyEnforcer:
         self.max_offline_days = int(max_offline_days)
 
         self._current_date_str: str = datetime.now().strftime("%Y-%m-%d")
-        self.recent_blocked_events: List[Dict[str, Any]] = []
-        self.pending_ui_notifications: List[Dict[str, Any]] = []
+        self.recent_blocked_events: list[dict[str, Any]] = []
+        self.pending_ui_notifications: list[dict[str, Any]] = []
         self._warned_thresholds: set = set()
-        self.active_warning: Optional[Dict[str, Any]] = None
+        self.active_warning: dict[str, Any] | None = None
 
         # Trạng thái đếm ngược 60 giây ân hạn trước khi khóa màn hình
-        self._grace_period_start: Optional[float] = None
+        self._grace_period_start: float | None = None
         self.in_grace_period: bool = False
         self.grace_seconds_remaining: int = 0
         self._quota_exceeded_recorded: bool = False
-        self._schedule_lock_recorded_at: Optional[float] = None
+        self._schedule_lock_recorded_at: float | None = None
 
         # Trạng thái chống lạm dụng (F5) và hết hạn chính sách ngoại tuyến (F4)
         self.enforcement_paused: bool = False
-        self.last_server_sync_at: Optional[datetime] = None
+        self.last_server_sync_at: datetime | None = None
         self._fail_open_logged: bool = False
 
         # Nạp chính sách đã lưu trong SQLite cục bộ (kiểm tra chữ ký HMAC nếu bản lưu có đính kèm chữ ký)
-        self.current_policy: Dict[str, Any] = self._load_initial_policy()
+        self.current_policy: dict[str, Any] = self._load_initial_policy()
         self._sync_dns_proxy_settings()
 
     def _get_hmac_secret(self) -> str:
@@ -133,7 +120,7 @@ class PolicyEnforcer:
             or DEFAULT_POLICY_HMAC_SECRET
         )
 
-    def _load_initial_policy(self) -> Dict[str, Any]:
+    def _load_initial_policy(self) -> dict[str, Any]:
         """
         Đọc chính sách từ LocalCacheDB lúc khởi động.
         - Nếu bản ghi trong SQLite có trường `hmac_signature` nhưng chữ ký sai -> nghi ngờ
@@ -145,13 +132,9 @@ class PolicyEnforcer:
         cached = self.local_cache.load_policy()
         if not isinstance(cached, dict):
             return {}
-        if "hmac_signature" in cached and cached["hmac_signature"] is not None:
-            if not self.verify_policy_signature(cached):
-                logger.error(
-                    "[SECURITY] Chính sách trong agent_cache.db có chữ ký HMAC không hợp lệ "
-                    "(nghi ngờ bị chỉnh sửa trái phép). Từ chối nạp bản cache này!"
-                )
-                return {}
+        if cached.get("hmac_signature") is not None and not self.verify_policy_signature(cached):
+            logger.error("[SECURITY] Từ chối chính sách trong agent_cache.db vì chữ ký HMAC sai.")
+            return {}
         return cached
 
     def _sync_dns_proxy_settings(self):
@@ -180,42 +163,20 @@ class PolicyEnforcer:
         if self.active_warning and self.active_warning.get("type") == "GRACE_PERIOD":
             self.active_warning = None
 
-    def verify_policy_signature(self, policy_dict: Dict[str, Any]) -> bool:
+    def verify_policy_signature(self, policy_dict: dict[str, Any]) -> bool:
         """
         Xác thực chữ ký toàn vẹn HMAC-SHA256 của gói tin Policy nhận từ Server hoặc từ SQLite.
         So sánh bằng `hmac.compare_digest` để chống tấn công timing attack.
         """
-        normalized = _normalize_for_signing(policy_dict)
-        if not isinstance(normalized, dict):
-            return False
+        return verify_policy(policy_dict, self._get_hmac_secret())
 
-        provided_sig = normalized.get("hmac_signature")
-        if not isinstance(provided_sig, str) or not provided_sig.strip():
-            return False
-
-        payload_without_sig = {k: v for k, v in normalized.items() if k != "hmac_signature"}
-        canonical_json_bytes = json.dumps(
-            payload_without_sig,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-        ).encode("utf-8")
-
-        expected_sig = hmac.new(
-            self._get_hmac_secret().encode("utf-8"),
-            canonical_json_bytes,
-            hashlib.sha256,
-        ).hexdigest()
-
-        return hmac.compare_digest(expected_sig, provided_sig.strip())
-
-    def reload_policy(self, new_policy: Dict[str, Any], verify_signature: bool = True) -> bool:
+    def reload_policy(self, new_policy: dict[str, Any], verify_signature: bool = True) -> bool:
         """
         Cập nhật nóng chính sách mới từ Server và đồng bộ xuống LocalCache + DNSProxy.
         - Bắt buộc kiểm tra chữ ký `hmac_signature` trước khi áp dụng (trừ khi truyền `verify_signature=False`).
         - Nếu chữ ký không hợp lệ hoặc bị thiếu -> từ chối nạp, giữ nguyên chính sách hiện tại và trả về `False`.
         """
-        normalized = _normalize_for_signing(new_policy)
+        normalized = normalize_policy(new_policy)
         if not isinstance(normalized, dict) or not normalized:
             logger.warning("[PolicyEnforcer] Từ chối nạp chính sách rỗng hoặc sai định dạng.")
             return False
@@ -246,7 +207,7 @@ class PolicyEnforcer:
         )
         return True
 
-    def mark_server_synced(self, synced_at: Optional[datetime] = None):
+    def mark_server_synced(self, synced_at: datetime | None = None):
         """Ghi nhận mốc thời gian đồng bộ Heartbeat thành công mới nhất từ Server."""
         with self._lock:
             self.last_server_sync_at = synced_at or datetime.now()
@@ -260,7 +221,7 @@ class PolicyEnforcer:
         if self.last_server_sync_at is None:
             return False
 
-        sync_dt: Optional[datetime] = None
+        sync_dt: datetime | None = None
         if isinstance(self.last_server_sync_at, datetime):
             sync_dt = self.last_server_sync_at
         elif isinstance(self.last_server_sync_at, (int, float)):
@@ -388,7 +349,9 @@ class PolicyEnforcer:
                 "message": f"Bạn còn {remaining_minutes} phút sử dụng máy tính hôm nay. Hãy lưu lại bài tập nhé!",
                 "triggered_at": now.isoformat(),
             }
-            logger.info(f"[WARNING] Cảnh báo mốc {tightest_threshold} phút (còn {remaining_minutes} phút).")
+            logger.info(
+                f"[WARNING] Cảnh báo mốc {tightest_threshold} phút (còn {remaining_minutes} phút)."
+            )
 
     def _is_tray_ui_alive(self) -> bool:
         """Kiểm tra Tray UI còn đang hiển thị công khai qua nhịp tim IPC (Chống lạm dụng F5)."""
@@ -424,7 +387,9 @@ class PolicyEnforcer:
 
         self.counter.tick()
         if self.local_cache and hasattr(self.local_cache, "save_daily_usage"):
-            self.local_cache.save_daily_usage(self._current_date_str, self.counter.used_seconds_today)
+            self.local_cache.save_daily_usage(
+                self._current_date_str, self.counter.used_seconds_today
+            )
 
         # 2. Tương thích với nâng cấp phát hiện lùi đồng hồ hệ thống của Văn Quân (F1)
         if hasattr(self.counter, "check_clock_tampering"):
@@ -453,7 +418,9 @@ class PolicyEnforcer:
             return
 
         if self.enforcement_paused:
-            logger.info("[ANTI-STALKERWARE] Tray UI đã hoạt động trở lại — khôi phục thực thi chính sách.")
+            logger.info(
+                "[ANTI-STALKERWARE] Tray UI đã hoạt động trở lại — khôi phục thực thi chính sách."
+            )
             self.enforcement_paused = False
 
         # 4. Cơ chế chính sách hết hạn sau N=7 ngày mất kết nối (FAIL_OPEN_WITH_DEFAULT_QUOTA - F4)
@@ -506,7 +473,7 @@ class PolicyEnforcer:
                     )
 
                 elapsed = now_mono - self._grace_period_start
-                remaining_grace = max(0, int(math.ceil(self.grace_period_seconds - elapsed)))
+                remaining_grace = max(0, math.ceil(self.grace_period_seconds - elapsed))
                 self.grace_seconds_remaining = remaining_grace
 
                 if elapsed < self.grace_period_seconds:
@@ -563,10 +530,10 @@ class PolicyEnforcer:
         notif_type: str,
         title: str,
         message: str,
-        extra: Optional[Dict[str, Any]] = None,
+        extra: dict[str, Any] | None = None,
     ):
         """Đẩy 1 thông báo vào hàng đợi `pending_ui_notifications` để Tray UI hiển thị cho trẻ."""
-        item: Dict[str, Any] = {
+        item: dict[str, Any] = {
             "id": str(uuid.uuid4()),
             "type": str(notif_type),
             "title": str(title),
@@ -580,7 +547,7 @@ class PolicyEnforcer:
             if len(self.pending_ui_notifications) > 20:
                 self.pending_ui_notifications = self.pending_ui_notifications[-20:]
 
-    def pop_ui_notifications(self) -> List[Dict[str, Any]]:
+    def pop_ui_notifications(self) -> list[dict[str, Any]]:
         """Lấy và xóa sạch các thông báo đang chờ hiển thị trên Tray UI (an toàn đa luồng)."""
         with self._lock:
             items = list(self.pending_ui_notifications)
@@ -603,7 +570,9 @@ class PolicyEnforcer:
 
     def _trigger_async_policy_sync(self):
         """Kích hoạt luồng nền gọi Heartbeat kéo bản Policy đã ký HMAC mới nhất từ Server."""
-        if self.sync_client is None or not callable(getattr(self.sync_client, "send_heartbeat_once", None)):
+        if self.sync_client is None or not callable(
+            getattr(self.sync_client, "send_heartbeat_once", None)
+        ):
             return
         threading.Thread(
             target=self.sync_client.send_heartbeat_once,
@@ -611,7 +580,7 @@ class PolicyEnforcer:
             daemon=True,
         ).start()
 
-    def apply_emergency_command(self, cmd_data: Dict[str, Any]) -> Dict[str, Any]:
+    def apply_emergency_command(self, cmd_data: dict[str, Any]) -> dict[str, Any]:
         """
         Thực thi ngay lập tức (< 5 giây) gói tin lệnh khẩn cấp nhận từ WebSocket Server:
           - `LOCK_NOW`: bật khóa khẩn cấp, lưu cache và khóa màn hình ngay.
@@ -673,14 +642,12 @@ class PolicyEnforcer:
                 remaining = self.get_remaining_minutes_today()
                 if remaining > 0:
                     self._reset_grace_period()
-                    self._warned_thresholds = {
-                        t for t in self._warned_thresholds if t >= remaining
-                    }
+                    self._warned_thresholds = {t for t in self._warned_thresholds if t >= remaining}
             self._persist_local_policy_update()
 
             msg = f"Phụ huynh vừa thưởng thêm +{added_minutes} phút sử dụng máy hôm nay!"
             if parent_note:
-                msg += f" Lời nhắn của bố mẹ: \"{parent_note}\""
+                msg += f' Lời nhắn của bố mẹ: "{parent_note}"'
             self.push_ui_notification(
                 notif_type="TIME_ADDED",
                 title=f"Được cộng thêm +{added_minutes} phút!",
@@ -697,7 +664,9 @@ class PolicyEnforcer:
             }
 
         if command == CMD_RELOAD_POLICY:
-            logger.info("[EmergencyCmd] Thực thi RELOAD_POLICY -> kéo chính sách mới qua Heartbeat.")
+            logger.info(
+                "[EmergencyCmd] Thực thi RELOAD_POLICY -> kéo chính sách mới qua Heartbeat."
+            )
             synced = False
             if self.sync_client is not None and callable(
                 getattr(self.sync_client, "send_heartbeat_once", None)
@@ -735,11 +704,13 @@ class PolicyEnforcer:
                     clean_target = target_name.lower().strip().strip(".")
                     with self._lock:
                         dns_list = [
-                            d for d in (self.current_policy.get("dns_blacklist") or [])
+                            d
+                            for d in (self.current_policy.get("dns_blacklist") or [])
                             if str(d).lower().strip().strip(".") != clean_target
                         ]
                         app_list = [
-                            a for a in (self.current_policy.get("app_blacklist") or [])
+                            a
+                            for a in (self.current_policy.get("app_blacklist") or [])
                             if str(a).lower().strip() != clean_target
                         ]
                         self.current_policy["dns_blacklist"] = dns_list
@@ -759,7 +730,7 @@ class PolicyEnforcer:
                     msg = "Bố mẹ đã phê duyệt yêu cầu của em."
 
                 if parent_note:
-                    msg += f" Lời nhắn của bố mẹ: \"{parent_note}\""
+                    msg += f' Lời nhắn của bố mẹ: "{parent_note}"'
                 if changed_local:
                     self._persist_local_policy_update()
                 self.push_ui_notification(
@@ -782,7 +753,7 @@ class PolicyEnforcer:
             else:
                 msg = "Bố mẹ chưa đồng ý yêu cầu lần này."
                 if parent_note:
-                    msg += f" Lời nhắn của bố mẹ: \"{parent_note}\""
+                    msg += f' Lời nhắn của bố mẹ: "{parent_note}"'
                 self.push_ui_notification(
                     notif_type="REQUEST_REJECTED",
                     title="Phản hồi từ bố mẹ",
@@ -842,7 +813,9 @@ class PolicyEnforcer:
                 rows = self.local_cache.pop_pending_events(limit=500)
                 if not rows:
                     break
-                ids = [int(r["id"]) for r in rows if isinstance(r, dict) and r.get("id") is not None]
+                ids = [
+                    int(r["id"]) for r in rows if isinstance(r, dict) and r.get("id") is not None
+                ]
                 if not ids:
                     break
                 self.local_cache.delete_events_by_ids(ids)

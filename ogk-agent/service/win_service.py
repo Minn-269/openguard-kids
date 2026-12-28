@@ -6,14 +6,15 @@ MỤC TIÊU: Điểm khởi chạy Windows Service chạy nền dưới quyền 
           LocalCacheDB, ScreenTimeCounter, AppController, LocalDNSProxy,
           PolicyEnforcer, LocalIPCServer và AgentSyncClient.
 """
+
 import asyncio
-from datetime import datetime
 import json
 import logging
 import os
 import sys
 import threading
-from typing import Any, Dict, Optional
+from datetime import datetime
+from typing import Any
 
 # Đảm bảo import được cả `service.*` và `shared.*` dù chạy từ thư mục gốc hay `ogk-agent/`
 _SERVICE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -99,7 +100,7 @@ class OGKServiceRunner:
         token_file_path: str = LOCAL_TOKEN_FILE,
         dry_run: bool = False,
         ipc_port: int = DEFAULT_IPC_PORT,
-        dns_port: Optional[int] = None,
+        dns_port: int | None = None,
     ):
         self.config_path = config_path
         self.db_path = db_path
@@ -117,16 +118,16 @@ class OGKServiceRunner:
         self._stopped_once: bool = False
 
         # Các thành phần con (khởi tạo khi gọi `start()`)
-        self.agent_config: Optional[Dict[str, Any]] = None
-        self.local_cache: Optional[LocalCacheDB] = None
-        self.counter: Optional[ScreenTimeCounter] = None
-        self.app_controller: Optional[AppController] = None
-        self.dns_proxy: Optional[LocalDNSProxy] = None
-        self.policy_enforcer: Optional[PolicyEnforcer] = None
-        self.sync_client: Optional[AgentSyncClient] = None
-        self.ipc_server: Optional[LocalIPCServer] = None
+        self.agent_config: dict[str, Any] | None = None
+        self.local_cache: LocalCacheDB | None = None
+        self.counter: ScreenTimeCounter | None = None
+        self.app_controller: AppController | None = None
+        self.dns_proxy: LocalDNSProxy | None = None
+        self.policy_enforcer: PolicyEnforcer | None = None
+        self.sync_client: AgentSyncClient | None = None
+        self.ipc_server: LocalIPCServer | None = None
 
-    def _load_agent_config(self) -> Optional[Dict[str, Any]]:
+    def _load_agent_config(self) -> dict[str, Any] | None:
         """Đọc file `agent_config.json` do `enroll_cli.py` tạo ra sau khi ghép nối thiết bị."""
         if not os.path.exists(self.config_path):
             logger.warning(
@@ -196,8 +197,8 @@ class OGKServiceRunner:
                 self.ipc_server.start_background()
         except OSError as exc:
             logger.error(f"[IPCServer] Không thể mở cổng {DEFAULT_IPC_HOST}:{self.ipc_port}: {exc}")
-        except Exception as exc:
-            logger.exception(f"[IPCServer] Lỗi không mong đợi: {exc}")
+        except Exception:
+            logger.exception("[IPCServer] Lỗi không mong đợi")
 
     def _run_dns_proxy(self):
         """Worker thread chạy LocalDNSProxy (UDP 127.0.0.1:53 hoặc 5353)."""
@@ -206,8 +207,8 @@ class OGKServiceRunner:
                 self.dns_proxy.start_background()
         except OSError as exc:
             logger.error(f"[DNSProxy] Không thể khởi chạy DNS Proxy: {exc}")
-        except Exception as exc:
-            logger.exception(f"[DNSProxy] Lỗi không mong đợi: {exc}")
+        except Exception:
+            logger.exception("[DNSProxy] Lỗi không mong đợi")
 
     def _heartbeat_loop(self):
         """Worker thread gửi Heartbeat định kỳ mỗi 60 giây lên OGK-Server."""
@@ -343,8 +344,8 @@ class OGKServiceRunner:
             while self.running and not self._stop_event.is_set():
                 try:
                     self.policy_enforcer.enforce_cycle()
-                except Exception as exc:
-                    logger.exception(f"[PolicyEnforcer] Lỗi trong chu kỳ kiểm tra: {exc}")
+                except Exception:
+                    logger.exception("[PolicyEnforcer] Lỗi trong chu kỳ kiểm tra")
                 self._stop_event.wait(2.0)
         finally:
             self.stop()
@@ -394,9 +395,7 @@ if HAS_PYWIN32:
 
         _svc_name_ = "OGKAgentService"
         _svc_display_name_ = "OpenGuard Kids Policy Service"
-        _svc_description_ = (
-            "Dịch vụ nền thực thi chính sách thời gian, ứng dụng (SHA-256), lọc DNS và đồng bộ cho OpenGuard Kids."
-        )
+        _svc_description_ = "Dịch vụ nền thực thi chính sách thời gian, ứng dụng (SHA-256), lọc DNS và đồng bộ cho OpenGuard Kids."
 
         def __init__(self, args):
             win32serviceutil.ServiceFramework.__init__(self, args)

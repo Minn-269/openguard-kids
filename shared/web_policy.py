@@ -1,4 +1,5 @@
 """Web policy helpers shared with the Windows agent (no server dependencies)."""
+
 import re
 
 
@@ -10,8 +11,12 @@ def hostname(value: str) -> str:
     except UnicodeError as exc:
         raise ValueError("Tên miền không hợp lệ.") from exc
     labels = name.split(".")
-    if (len(labels) < 2 or len(name) > 253 or labels[-1].isdigit()
-            or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s) for s in labels)):
+    if (
+        len(labels) < 2
+        or len(name) > 253
+        or labels[-1].isdigit()
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", s) for s in labels)
+    ):
         raise ValueError("Chỉ nhập tên miền, không nhập URL, ký tự * hoặc đường dẫn.")
     return name
 

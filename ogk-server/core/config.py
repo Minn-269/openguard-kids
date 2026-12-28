@@ -8,10 +8,10 @@ MỤC TIÊU: Cấu hình trung tâm cho OGK-Server theo chuẩn bảo mật F5:
           - Khai báo các hằng số chính sách mật khẩu (>= 10 ký tự), khóa tạm tài khoản (5 lần sai -> 15 phút),
             CSRF và danh sách tài khoản quản trị (`admin`).
 """
+
 import logging
 import os
 import secrets
-from typing import FrozenSet
 
 try:
     from dotenv import load_dotenv
@@ -41,7 +41,7 @@ def _parse_bool_env(name: str, default: bool) -> bool:
     return raw.strip().lower() not in ("0", "false", "no", "off", "")
 
 
-def _parse_csv_set_env(name: str) -> FrozenSet[str]:
+def _parse_csv_set_env(name: str) -> frozenset[str]:
     """Đọc danh sách tên phân tách bằng dấu phẩy từ biến môi trường và chuẩn hóa chữ thường."""
     raw = os.getenv(name, "")
     return frozenset(item.strip().lower() for item in raw.split(",") if item.strip())
@@ -97,13 +97,9 @@ class Settings:
     JWT_ALGORITHM: str = "HS256"
 
     # Thời hạn phiên web phụ huynh chuẩn F5: tối đa 12 giờ (720 phút)
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(
-        os.getenv("OGK_JWT_EXPIRE_MINUTES", str(60 * 12))
-    )
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("OGK_JWT_EXPIRE_MINUTES", str(60 * 12)))
     # Thời hạn token chỉ đọc cho vai trò child-view (60 phút)
-    CHILD_VIEW_TOKEN_EXPIRE_MINUTES: int = int(
-        os.getenv("OGK_CHILD_VIEW_EXPIRE_MINUTES", "60")
-    )
+    CHILD_VIEW_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("OGK_CHILD_VIEW_EXPIRE_MINUTES", "60"))
 
     # Cấu hình Cookie phiên & chống CSRF chuẩn F5 (HttpOnly; Secure; SameSite=Lax)
     COOKIE_SECURE: bool = _parse_bool_env("OGK_COOKIE_SECURE", True)
@@ -117,7 +113,7 @@ class Settings:
     ACCOUNT_LOCKOUT_MINUTES: int = 15
 
     # Danh sách username được cấp vai trò quản trị `admin` (phân tách bằng dấu phẩy)
-    ADMIN_USERNAMES: FrozenSet[str] = _parse_csv_set_env("OGK_ADMIN_USERNAMES")
+    ADMIN_USERNAMES: frozenset[str] = _parse_csv_set_env("OGK_ADMIN_USERNAMES")
 
     # Đường dẫn chứng chỉ TLS 1.2+
     SSL_CERT_PATH: str = os.getenv("OGK_SSL_CERT", "../certs/server.crt")

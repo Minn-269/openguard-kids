@@ -13,20 +13,7 @@ MỤC TIÊU: Xác thực tài khoản phụ huynh và phiên làm việc an toà
           - `/auth/verify-uninstall`: xác thực mật khẩu phụ huynh và ghi `AGENT_UNINSTALLED`
             vào Audit Log phục vụ gỡ cài đặt hợp pháp (`uninstall_cli.py` — F4).
 """
-from typing import Optional
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-
-from api.deps import (
-    AuthPrincipal,
-    extract_token_and_source,
-    get_authenticated_device,
-    get_current_principal,
-    resolve_parent_role,
-    verify_csrf_protection,
-)
 from core.config import settings
 from core.database import get_db
 from core.rate_limit import (
@@ -45,9 +32,21 @@ from core.security import (
     validate_password_strength,
     verify_password,
 )
+from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
 from models.device import Device
 from models.parent import Parent
+from pydantic import BaseModel
 from services.audit_service import record_audit_log
+from sqlalchemy.orm import Session
+
+from api.deps import (
+    AuthPrincipal,
+    extract_token_and_source,
+    get_authenticated_device,
+    get_current_principal,
+    resolve_parent_role,
+    verify_csrf_protection,
+)
 
 router = APIRouter()
 
@@ -66,12 +65,12 @@ class LoginRequest(BaseModel):
 class UninstallVerifyRequest(BaseModel):
     username: str
     password: str
-    device_id: Optional[int] = None
-    device_hostname: Optional[str] = None
+    device_id: int | None = None
+    device_hostname: str | None = None
     reason: str = "Phụ huynh chủ động gỡ cài đặt OGK-Agent"
 
 
-def _get_client_ip(request: Optional[Request]) -> Optional[str]:
+def _get_client_ip(request: Request | None) -> str | None:
     """Lấy địa chỉ IP nguồn từ Request để ghi đầy đủ vào Nhật ký kiểm toán (Audit Log)."""
     if request is not None and request.client is not None:
         return request.client.host
@@ -232,11 +231,11 @@ def login_parent(
 def logout_parent(
     request: Request,
     response: Response,
-    authorization: Optional[str] = Header(default=None),
-    access_token: Optional[str] = Cookie(default=None),
-    ogk_csrf_token: Optional[str] = Cookie(default=None),
-    x_csrf_token: Optional[str] = Header(default=None),
-    x_requested_with: Optional[str] = Header(default=None),
+    authorization: str | None = Header(default=None),
+    access_token: str | None = Cookie(default=None),
+    ogk_csrf_token: str | None = Cookie(default=None),
+    x_csrf_token: str | None = Header(default=None),
+    x_requested_with: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     """
@@ -267,7 +266,9 @@ def logout_parent(
         db=db,
         actor=actor,
         action="PARENT_LOGOUT",
-        details="Đăng xuất và thu hồi phiên JWT phía máy chủ" if revoked else "Đăng xuất và xóa cookie phiên",
+        details="Đăng xuất và thu hồi phiên JWT phía máy chủ"
+        if revoked
+        else "Đăng xuất và xóa cookie phiên",
         ip_address=_get_client_ip(request),
     )
 
@@ -366,7 +367,7 @@ def verify_parent_uninstall(
     reset_failed_logins(username)
     role = resolve_parent_role(parent)
 
-    device: Optional[Device] = None
+    device: Device | None = None
     if payload.device_id is not None:
         device = db.get(Device, payload.device_id)
         if device is None:

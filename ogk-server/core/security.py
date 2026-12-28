@@ -8,12 +8,12 @@ MỤC TIÊU:
   - Duy trì danh sách thu hồi phiên phía máy chủ (Token Blacklist) để `/auth/logout` hủy phiên thật sự.
   - Sinh mã chống CSRF, mã ghép nối thiết bị và khóa xác thực Agent.
 """
-from datetime import datetime, timedelta, timezone
+
 import secrets
 import threading
 import time
-from typing import Dict, Optional
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
@@ -29,7 +29,7 @@ pwd_context = CryptContext(
 )
 
 # Bộ nhớ thu hồi phiên phía máy chủ (Server-side JWT Blacklist): {jti: expire_unix_timestamp}
-_revoked_tokens: Dict[str, float] = {}
+_revoked_tokens: dict[str, float] = {}
 _revoked_tokens_lock = threading.Lock()
 
 
@@ -65,7 +65,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-def _prune_expired_revocations(now_ts: Optional[float] = None) -> None:
+def _prune_expired_revocations(now_ts: float | None = None) -> None:
     """Dọn bỏ các `jti` đã tự hết hạn khỏi bộ nhớ thu hồi để tránh rò rỉ RAM."""
     current = time.time() if now_ts is None else now_ts
     expired_keys = [jti for jti, exp_ts in _revoked_tokens.items() if exp_ts <= current]
@@ -105,7 +105,7 @@ def revoke_jwt_token(token: str) -> bool:
     return True
 
 
-def is_token_revoked(jti: Optional[str]) -> bool:
+def is_token_revoked(jti: str | None) -> bool:
     """Kiểm tra `jti` của JWT đã bị hủy phiên phía máy chủ (đã logout) hay chưa."""
     if not jti:
         return False
@@ -124,7 +124,7 @@ def create_parent_jwt(
     parent_id: int,
     username: str,
     role: str = "parent",
-    expires_delta: Optional[timedelta] = None,
+    expires_delta: timedelta | None = None,
 ) -> str:
     """
     Tạo JWT Token cho phiên đăng nhập Web của phụ huynh hoặc quản trị viên:
@@ -152,7 +152,7 @@ def create_parent_jwt(
 def create_child_view_jwt(
     device_id: int,
     child_name: str = "",
-    expires_delta: Optional[timedelta] = None,
+    expires_delta: timedelta | None = None,
 ) -> str:
     """
     Tạo JWT chỉ đọc cho vai trò `child-view` (gắn cố định với `device_id`),
@@ -176,7 +176,7 @@ def create_child_view_jwt(
     return jwt.encode(payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def decode_parent_jwt(token: str) -> Optional[dict]:
+def decode_parent_jwt(token: str) -> dict | None:
     """
     Giải mã và kiểm tra toàn diện chữ ký, thời hạn và trạng thái thu hồi của JWT Token.
     Trả về `None` nếu token giả mạo, hết hạn hoặc đã bị hủy phiên qua `/auth/logout`.
@@ -203,7 +203,7 @@ def generate_csrf_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def generate_enrollment_code(length: int = 6) -> str:
+def generate_enrollment_code(length: int = 8) -> str:
     """Sinh mã ghép nối thiết bị gồm `length` ký tự in hoa/số dễ đọc (tránh O/0/I/1)."""
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     return "".join(secrets.choice(alphabet) for _ in range(int(length)))

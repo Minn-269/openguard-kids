@@ -4,11 +4,11 @@ PHỤ TRÁCH: Quang Minh - Giai đoạn 4
 MỤC TIÊU: Hộp thoại để trẻ chủ động gửi yêu cầu 'Xin thêm 15 phút', 'Xin thêm 30 phút'
           hoặc 'Em nghĩ trang/ứng dụng này bị chặn nhầm' kèm lý do gửi tới bố mẹ (Nguyên tắc NT3).
 """
+
 import threading
 import tkinter as tk
 from tkinter import messagebox
-from typing import Any, Dict, Optional, Tuple
-
+from typing import Any
 
 CHOICE_MORE_15 = "MORE_15"
 CHOICE_MORE_30 = "MORE_30"
@@ -18,8 +18,8 @@ CHOICE_UNLOCK_TARGET = "UNLOCK_TARGET"
 def build_access_request_payload(
     choice_code: str,
     child_reason: str,
-    target_name: Optional[str] = None,
-) -> Dict[str, Any]:
+    target_name: str | None = None,
+) -> dict[str, Any]:
     """
     Kiểm tra dữ liệu đầu vào của trẻ và đóng gói payload chuẩn cho IPC `SUBMIT_ACCESS_REQUEST`:
       - Ném `ValueError` kèm thông báo tiếng Việt thân thiện nếu thiếu lý do (< 3 ký tự)
@@ -64,10 +64,10 @@ def build_access_request_payload(
     raise ValueError("Loại yêu cầu không hợp lệ.")
 
 
-def _acquire_window(parent: Optional[tk.Misc], title: str) -> Tuple[tk.Toplevel, Optional[tk.Tk]]:
+def _acquire_window(parent: tk.Misc | None, title: str) -> tuple[tk.Toplevel, tk.Tk | None]:
     """Tạo `Toplevel` gắn với `Tk` gốc hiện tại hoặc tự tạo `Tk` ẩn nếu chạy độc lập."""
     master = parent if parent is not None else getattr(tk, "_default_root", None)
-    owned_root: Optional[tk.Tk] = None
+    owned_root: tk.Tk | None = None
     if master is None:
         owned_root = tk.Tk()
         owned_root.withdraw()
@@ -80,8 +80,8 @@ def _acquire_window(parent: Optional[tk.Misc], title: str) -> Tuple[tk.Toplevel,
 
 def show_access_request_dialog(
     ipc_client,
-    default_target: Optional[str] = None,
-    parent: Optional[tk.Misc] = None,
+    default_target: str | None = None,
+    parent: tk.Misc | None = None,
 ) -> tk.Toplevel:
     """
     Hiển thị hộp thoại tương tác 2 chiều để trẻ gửi yêu cầu cho bố mẹ (Nguyên tắc NT3):
@@ -111,9 +111,7 @@ def show_access_request_dialog(
 
     # Nếu được mở từ `block_popup.py` có kèm `default_target`, tự động chọn sẵn mục báo chặn nhầm
     initial_choice = (
-        CHOICE_UNLOCK_TARGET
-        if (default_target and str(default_target).strip())
-        else CHOICE_MORE_15
+        CHOICE_UNLOCK_TARGET if (default_target and str(default_target).strip()) else CHOICE_MORE_15
     )
     choice_var = tk.StringVar(master=win, value=initial_choice)
     target_var = tk.StringVar(master=win, value=(default_target or "").strip())

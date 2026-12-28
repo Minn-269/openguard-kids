@@ -8,13 +8,12 @@ MỤC TIÊU:
   3. Cấp cặp Access Token (hạn 15 phút) + Refresh Token dài hạn gắn với `device_id` &
      `device_fingerprint`, hỗ trợ làm mới (`/enroll/refresh`) và thu hồi (`/enroll/{id}/revoke`) (F5).
 """
-from datetime import datetime, timedelta
-import inspect
+
 import json
 import os
-import secrets
 import sys
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
@@ -25,53 +24,60 @@ _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
-from api.deps import get_current_parent
 from core.database import get_db
 from core.rate_limit import check_rate_limit
-from core.security import generate_agent_token, hash_password, verify_password
+from core.security import (
+    generate_agent_token,
+    generate_enrollment_code,
+    hash_password,
+    verify_password,
+)
 from models.device import Device
 from models.parent import Parent
 from models.policy import Policy
 from services.audit_service import record_audit_log
+
+from api.deps import get_current_parent
 
 router = APIRouter()
 
 ENROLLMENT_CODE_LENGTH = 8
 ENROLLMENT_EXPIRE_MINUTES = 10
 AGENT_ACCESS_TOKEN_EXPIRE_MINUTES = 15
-_ENROLL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 class CreateEnrollCodeRequest(BaseModel):
     child_name: str
     device_name: str = "Windows-11-PC"
-    child_id: Optional[int] = None
+    child_id: int | None = None
     age_group: str = "6-11"
 
 
 class VerifyEnrollRequest(BaseModel):
     enrollment_code: str
     device_hostname: str
-    device_fingerprint: Optional[str] = None
+    device_fingerprint: str | None = None
 
 
 class RefreshAgentTokenRequest(BaseModel):
     device_id: int
     refresh_token: str
-    device_fingerprint: Optional[str] = None
+    device_fingerprint: str | None = None
 
 
 def _generate_unique_enrollment_code_8(db: Session) -> str:
     """Sinh mã ghép đôi 8 ký tự in hoa/số (tránh 0/O, 1/I) đảm bảo không trùng trong DB."""
     for _ in range(10):
-        code = "".join(secrets.choice(_ENROLL_ALPHABET) for _ in range(ENROLLMENT_CODE_LENGTH))
+        code = generate_enrollment_code(ENROLLMENT_CODE_LENGTH)
         exists = db.query(Device.id).filter(Device.enrollment_code == code).first()
         if exists is None:
             return code
-    return "".join(secrets.choice(_ENROLL_ALPHABET) for _ in range(ENROLLMENT_CODE_LENGTH))
+    raise HTTPException(status_code=503, detail="Chưa tạo được mã ghép nối duy nhất. Hãy thử lại.")
 
 
-def _resolve_child_id(db: Session, parent_id: int, child_name: str, explicit_child_id: Optional[int]) -> int:
+def _resolve_child_id(
+    db: Session, parent_id: int, child_name: str, explicit_child_id: int | None
+) -> int:
     """
     Ánh xạ `child_id` hỗ trợ mô hình `1 phụ huynh : n trẻ : m thiết bị` (F4):
     - Nếu truyền rõ `child_id` -> dùng trực tiếp.
@@ -98,13 +104,13 @@ def _resolve_child_id(db: Session, parent_id: int, child_name: str, explicit_chi
     return int(max_cid or 0) + 1
 
 
-def _load_default_6_11_dns_blacklist() -> List[str]:
+def _load_default_6_11_dns_blacklist() -> list[str]:
     """
     Tải danh sách tên miền chặn mặc định cho trẻ 6–11 tuổi từ `shared/domain_categories_200.json`
     (gồm nhóm `khong_phu_hop_mo_phong` và `doh_endpoints` theo F2 Trang 7 PDF).
     """
     categories_path = os.path.join(_ROOT_DIR, "shared", "domain_categories_200.json")
-    domains: List[str] = []
+    domains: list[str] = []
     try:
         if os.path.exists(categories_path):
             with open(categories_path, "r", encoding="utf-8") as f:
@@ -126,35 +132,6 @@ def _load_default_6_11_dns_blacklist() -> List[str]:
             "cloudflare-dns.com",
         ]
     return domains
-
-
-def _record_enroll_audit(
-    db: Session,
-    actor: str,
-    action: str,
-    details: str,
-    device_id: int,
-    ip_address: Optional[str] = None,
-    old_value: Optional[str] = None,
-    new_value: Optional[str] = None,
-):
-    """Ghi Audit Log tương thích cả chữ ký cơ bản lẫn chữ ký mở rộng (IP, old_value, new_value)."""
-    kwargs: Dict[str, Any] = {
-        "db": db,
-        "actor": actor,
-        "action": action,
-        "details": details,
-        "device_id": device_id,
-    }
-    params = inspect.signature(record_audit_log).parameters
-    accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if accepts_var_kw or "ip_address" in params:
-        kwargs["ip_address"] = ip_address
-    if accepts_var_kw or "old_value" in params:
-        kwargs["old_value"] = old_value
-    if accepts_var_kw or "new_value" in params:
-        kwargs["new_value"] = new_value
-    record_audit_log(**kwargs)
 
 
 @router.post("/create-code")
@@ -196,7 +173,7 @@ def create_enrollment_code_endpoint(
     db.refresh(new_device)
 
     default_dns_blacklist = _load_default_6_11_dns_blacklist() if age_group == "6-11" else []
-    policy_kwargs: Dict[str, Any] = {
+    policy_kwargs: dict[str, Any] = {
         "device_id": new_device.id,
         "weekday_quota_minutes": 120,
         "weekend_quota_minutes": 180,
@@ -210,7 +187,7 @@ def create_enrollment_code_endpoint(
     db.commit()
 
     client_ip = request.client.host if request and request.client else None
-    _record_enroll_audit(
+    record_audit_log(
         db=db,
         actor=f"Parent:{parent.username}",
         action="CREATE_ENROLL_CODE",
@@ -257,7 +234,7 @@ def verify_enrollment_code_endpoint(
 
     device = (
         db.query(Device)
-        .filter(Device.enrollment_code == code, Device.is_enrolled == False)
+        .filter(Device.enrollment_code == code, Device.is_enrolled.is_(False))
         .first()
     )
 
@@ -293,7 +270,7 @@ def verify_enrollment_code_endpoint(
     db.commit()
 
     client_ip = request.client.host if request and request.client else None
-    _record_enroll_audit(
+    record_audit_log(
         db=db,
         actor=f"Agent:{payload.device_hostname}",
         action="ENROLL_VERIFIED",
@@ -406,7 +383,7 @@ def revoke_device_token_endpoint(
     db.commit()
 
     client_ip = request.client.host if request and request.client else None
-    _record_enroll_audit(
+    record_audit_log(
         db=db,
         actor=f"Parent:{parent.username}",
         action="REVOKE_DEVICE_TOKEN",

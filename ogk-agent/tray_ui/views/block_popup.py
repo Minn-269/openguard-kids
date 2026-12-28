@@ -5,19 +5,20 @@ MỤC TIÊU: Hộp thoại giải thích minh bạch khi một ứng dụng (.ex
           theo đúng Nguyên tắc NT4 (trang 2 PDF): nêu rõ tên mục bị chặn, lý do cụ thể
           và người đặt quy tắc (Bố/Mẹ), tuyệt đối không giả báo lỗi mạng.
 """
+
 import inspect
 import tkinter as tk
-from typing import Callable, Optional, Tuple
+from collections.abc import Callable
 
 
-def _acquire_window(parent: Optional[tk.Misc], title: str) -> Tuple[tk.Toplevel, Optional[tk.Tk]]:
+def _acquire_window(parent: tk.Misc | None, title: str) -> tuple[tk.Toplevel, tk.Tk | None]:
     """
     Tạo cửa sổ `Toplevel` an toàn:
       - Nếu đã có `parent` hoặc `tk._default_root` (chạy bên trong `OGKTrayApp`), gắn trực tiếp vào đó.
       - Nếu gọi độc lập khi kiểm thử (chưa có `Tk` gốc), tự tạo `Tk` ẩn tạm thời và dọn sạch khi đóng.
     """
     master = parent if parent is not None else getattr(tk, "_default_root", None)
-    owned_root: Optional[tk.Tk] = None
+    owned_root: tk.Tk | None = None
     if master is None:
         owned_root = tk.Tk()
         owned_root.withdraw()
@@ -45,7 +46,7 @@ def _center_and_front(win: tk.Toplevel, width: int, height: int) -> None:
         pass
 
 
-def _invoke_unlock_callback(callback: Optional[Callable], target_name: str) -> None:
+def _invoke_unlock_callback(callback: Callable | None, target_name: str) -> None:
     """Gọi callback mở hộp thoại xin phép, tương thích cả hàm nhận 1 tham số lẫn 0 tham số."""
     if callback is None:
         return
@@ -54,7 +55,8 @@ def _invoke_unlock_callback(callback: Optional[Callable], target_name: str) -> N
         positional_params = [
             p
             for p in sig.parameters.values()
-            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            if p.kind
+            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
         ]
         has_varargs = any(
             p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values()
@@ -70,10 +72,10 @@ def _invoke_unlock_callback(callback: Optional[Callable], target_name: str) -> N
 def show_block_explanation_popup(
     target_name: str,
     reason: str,
-    on_request_unlock_callback: Optional[Callable] = None,
+    on_request_unlock_callback: Callable | None = None,
     rule_setter: str = "Bố/Mẹ (Phụ huynh quản lý thiết bị)",
     event_type: str = "APP_BLOCKED",
-    parent: Optional[tk.Misc] = None,
+    parent: tk.Misc | None = None,
 ) -> tk.Toplevel:
     """
     Hiển thị cửa sổ giải thích minh bạch khi ứng dụng hoặc trang web bị giới hạn (Nguyên tắc NT4):
@@ -83,9 +85,8 @@ def show_block_explanation_popup(
     """
     clean_target = (target_name or "Mục chưa xác định").strip()
     clean_reason = (
-        (reason or "").strip()
-        or "Mục này đang nằm trong danh sách giới hạn theo quy tắc gia đình."
-    )
+        reason or ""
+    ).strip() or "Mục này đang nằm trong danh sách giới hạn theo quy tắc gia đình."
     is_app = clean_target.lower().endswith(".exe") or str(event_type).upper() == "APP_BLOCKED"
     target_kind_label = "Ứng dụng vừa tạm dừng:" if is_app else "Trang web vừa tạm chặn:"
     request_btn_text = (

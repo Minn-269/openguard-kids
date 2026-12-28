@@ -5,14 +5,24 @@ MỤC TIÊU: Kênh điều khiển tức thời (< 5s) qua WebSocket và xử l�
           (Khóa/Mở khóa khẩn cấp, Thưởng thêm giờ, Trẻ xin thêm giờ / Báo chặn nhầm NT3,
            Phụ huynh duyệt hoặc từ chối kèm lời nhắn).
 """
-from datetime import datetime
+
 import json
 import logging
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+    status,
+)
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -21,7 +31,6 @@ _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
-from api.deps import get_authenticated_device, get_current_parent
 from core.database import SessionLocal, get_db
 from core.security import verify_password
 from models.access_request import AccessRequest
@@ -30,7 +39,8 @@ from models.parent import Parent
 from models.policy import Policy
 from services.audit_service import record_audit_log
 from services.ws_manager import ws_manager
-from shared.web_policy import approved_host
+
+from api.deps import get_authenticated_device, get_current_parent
 from shared.constants import (
     CMD_ADD_TIME,
     CMD_LOCK_NOW,
@@ -38,6 +48,7 @@ from shared.constants import (
     CMD_UNLOCK_NOW,
 )
 from shared.schemas import AccessRequestCreate
+from shared.web_policy import approved_host
 
 logger = logging.getLogger("OGKCommandsAPI")
 
@@ -46,26 +57,31 @@ router = APIRouter()
 
 class EmergencyLockRequest(BaseModel):
     """Yêu cầu bật hoặc tắt khóa máy khẩn cấp từ xa của phụ huynh."""
+
     lock: bool = Field(True, description="True = Khóa máy ngay, False = Mở khóa máy")
-    reason: Optional[str] = Field(None, description="Lý do hiển thị minh bạch cho trẻ")
+    reason: str | None = Field(None, description="Lý do hiển thị minh bạch cho trẻ")
 
 
 class AddTimeRequest(BaseModel):
     """Yêu cầu cộng thưởng thêm số phút sử dụng trong ngày."""
+
     minutes: int = Field(15, ge=1, le=720, description="Số phút cộng thêm (VD: 15, 30)")
-    parent_note: Optional[str] = Field(None, description="Lời nhắn gửi xuống máy trẻ")
+    parent_note: str | None = Field(None, description="Lời nhắn gửi xuống máy trẻ")
 
 
 class DecideAccessRequestPayload(BaseModel):
     """Quyết định phê duyệt hoặc từ chối yêu cầu của trẻ từ phía phụ huynh."""
+
     status: str = Field(..., description="'APPROVED' hoặc 'REJECTED'")
-    added_minutes: Optional[int] = Field(
+    added_minutes: int | None = Field(
         default=None,
         ge=0,
         le=720,
         description="Số phút duyệt cộng thêm (nếu muốn ghi đè số phút trẻ xin)",
     )
-    parent_note: Optional[str] = Field(None, max_length=512, description="Lời nhắn của bố mẹ gửi cho con")
+    parent_note: str | None = Field(
+        None, max_length=512, description="Lời nhắn của bố mẹ gửi cho con"
+    )
 
 
 def _get_owned_device_or_error(db: Session, device_id: int, current_parent: Parent) -> Device:
@@ -103,9 +119,7 @@ async def agent_websocket_endpoint(websocket: WebSocket, device_id: int):
       4. Khi ngắt kết nối -> xóa khỏi `ws_manager` và ghi `AuditLog` (`WS_DISCONNECTED`).
     """
     raw_token = (
-        websocket.headers.get("x-agent-token")
-        or websocket.query_params.get("token")
-        or ""
+        websocket.headers.get("x-agent-token") or websocket.query_params.get("token") or ""
     ).strip()
 
     client_ip = websocket.client.host if websocket.client else None
@@ -209,7 +223,7 @@ async def parent_emergency_lock(
     )
 
     ws_cmd = CMD_LOCK_NOW if payload.lock else CMD_UNLOCK_NOW
-    ws_params: Dict[str, Any] = {
+    ws_params: dict[str, Any] = {
         "reason": reason_text,
         "version": int(policy.version),
     }
@@ -373,8 +387,8 @@ def child_request_more_time(
 
 @router.get("/requests")
 def list_parent_access_requests(
-    status_filter: Optional[str] = Query(default=None, alias="status"),
-    device_id: Optional[int] = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    device_id: int | None = Query(default=None),
     current_parent: Parent = Depends(get_current_parent),
     db: Session = Depends(get_db),
 ):
@@ -392,7 +406,7 @@ def list_parent_access_requests(
             query = query.filter(AccessRequest.status == clean_status)
 
     rows = query.order_by(AccessRequest.created_at.desc(), AccessRequest.id.desc()).all()
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for req_row, dev_row in rows:
         items.append(
             {
@@ -483,11 +497,13 @@ async def parent_decide_request(
         elif req_obj.request_type == "UNLOCK_TARGET" and req_obj.target_name:
             clean_target = req_obj.target_name.strip().lower().strip(".")
             dns_list = [
-                d for d in (policy.dns_blacklist_json or [])
+                d
+                for d in (policy.dns_blacklist_json or [])
                 if str(d).strip().lower().strip(".") != clean_target
             ]
             app_list = [
-                a for a in (policy.app_blacklist_json or [])
+                a
+                for a in (policy.app_blacklist_json or [])
                 if str(a).strip().lower() != clean_target
             ]
             policy.dns_blacklist_json = dns_list
@@ -497,7 +513,9 @@ async def parent_decide_request(
                 approved = options.get("allowlist", [])
                 if host not in approved:
                     if len(approved) >= 1000:
-                        raise HTTPException(status_code=422, detail="Danh sách cho phép đã đủ 1.000 tên miền.")
+                        raise HTTPException(
+                            status_code=422, detail="Danh sách cho phép đã đủ 1.000 tên miền."
+                        )
                     policy.web_filter_json = {**options, "allowlist": [*approved, host]}
             policy.app_blacklist_json = app_list
             policy.version = int(policy.version or 0) + 1

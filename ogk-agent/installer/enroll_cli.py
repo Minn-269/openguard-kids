@@ -7,12 +7,12 @@ MỤC TIÊU:
   - Nhận cặp Access Token (15 phút) + Refresh Token dài hạn và mã hóa trên đĩa bằng
     AES-256-GCM (khóa bảo vệ bởi Windows DPAPI / biến môi trường — F5 Trang 9 PDF).
 """
+
 import argparse
 import json
 import os
 import socket
 import sys
-from typing import Optional
 
 _INSTALLER_DIR = os.path.dirname(os.path.abspath(__file__))
 _AGENT_DIR = os.path.dirname(_INSTALLER_DIR)
@@ -22,7 +22,6 @@ for _path in (_AGENT_DIR, _ROOT_DIR):
         sys.path.insert(0, _path)
 
 import httpx
-
 from service.config import AGENT_CONFIG_FILE
 from service.sync_client import compute_device_fingerprint, encrypt_sensitive_value
 
@@ -31,7 +30,7 @@ def enroll_device(
     server_url: str,
     enrollment_code: str,
     ca_cert_path: str,
-    config_file_path: Optional[str] = None,
+    config_file_path: str | None = None,
 ):
     """
     Gửi yêu cầu HTTPS POST tới `/enroll/verify` kèm `device_fingerprint`,
@@ -105,8 +104,14 @@ def enroll_device(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ghép đôi OGK-Agent với OGK-Server")
-    parser.add_argument("--server", required=True, help="URL máy chủ HTTPS, ví dụ: https://192.168.1.10:8443")
-    parser.add_argument("--code", required=True, help="Mã ghép đôi 8 ký tự (hạn 10 phút) từ Dashboard phụ huynh")
-    parser.add_argument("--cert", default="../certs/server.crt", help="Đường dẫn chứng chỉ TLS của Server")
+    parser.add_argument(
+        "--server", required=True, help="URL máy chủ HTTPS, ví dụ: https://192.168.1.10:8443"
+    )
+    parser.add_argument(
+        "--code", required=True, help="Mã ghép đôi 8 ký tự (hạn 10 phút) từ Dashboard phụ huynh"
+    )
+    parser.add_argument(
+        "--cert", default="../certs/server.crt", help="Đường dẫn chứng chỉ TLS của Server"
+    )
     args = parser.parse_args()
     enroll_device(args.server, args.code, args.cert)

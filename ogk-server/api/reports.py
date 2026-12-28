@@ -7,22 +7,23 @@ MỤC TIÊU: Tổng hợp dữ liệu báo cáo minh bạch cho cả Phụ huynh
           - Danh sách yêu cầu của trẻ (Xin thêm giờ / Báo chặn nhầm).
           - Xuất báo cáo tuần ra tệp CSV chuẩn UTF-8 BOM mở trực tiếp bằng Excel (NÊN CÓ - F3).
 """
+
 import csv
+import io
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-import io
-from typing import Any, Dict, List
+from typing import Any
 
+from core.database import get_db
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
-from sqlalchemy.orm import Session
-
-from api.deps import AuthPrincipal, ensure_device_access, get_current_principal
-from core.database import get_db
 from models.access_request import AccessRequest
 from models.device import Device
 from models.event import Event
 from models.policy import Policy
+from sqlalchemy.orm import Session
+
+from api.deps import AuthPrincipal, ensure_device_access, get_current_principal
 
 router = APIRouter()
 
@@ -44,7 +45,7 @@ def _is_domain_like(target: str) -> bool:
     return "." in clean
 
 
-def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, Any]:
+def _compute_report_data(db: Session, device: Device, days: int) -> dict[str, Any]:
     now_utc = datetime.utcnow()
     today_date: date = now_utc.date()
     window_days = max(1, min(90, int(days)))
@@ -53,22 +54,22 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
     start_date_fetch = today_date - timedelta(days=fetch_days - 1)
     cutoff_dt = datetime.combine(start_date_fetch, datetime.min.time())
 
-    events: List[Event] = (
+    events: list[Event] = (
         db.query(Event)
         .filter(Event.device_id == device.id, Event.occurred_at >= cutoff_dt)
         .order_by(Event.occurred_at.asc(), Event.id.asc())
         .all()
     )
 
-    daily_seconds: Dict[date, int] = defaultdict(int)
-    daily_blocked: Dict[date, int] = defaultdict(int)
+    daily_seconds: dict[date, int] = defaultdict(int)
+    daily_blocked: dict[date, int] = defaultdict(int)
 
     # Thống kê trong phạm vi `window_days` người dùng đang chọn
     period_start_date = today_date - timedelta(days=window_days - 1)
-    app_stats: Dict[str, Dict[str, int]] = defaultdict(
+    app_stats: dict[str, dict[str, int]] = defaultdict(
         lambda: {"duration_seconds": 0, "used_count": 0, "blocked_count": 0}
     )
-    domain_stats: Dict[str, Dict[str, int]] = defaultdict(
+    domain_stats: dict[str, dict[str, int]] = defaultdict(
         lambda: {"queried_count": 0, "blocked_count": 0}
     )
 
@@ -113,16 +114,20 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
         elif ev_type in _DOMAIN_QUERY_TYPES:
             if _is_domain_like(target):
                 domain_stats[target]["queried_count"] += 1
-        elif ev_type in _APP_USAGE_TYPES:
-            if target and target not in _IGNORED_APP_TARGETS and not _is_domain_like(target):
-                app_stats[target]["duration_seconds"] += dur_sec
-                app_stats[target]["used_count"] += 1
+        elif (
+            ev_type in _APP_USAGE_TYPES
+            and target
+            and target not in _IGNORED_APP_TARGETS
+            and not _is_domain_like(target)
+        ):
+            app_stats[target]["duration_seconds"] += dur_sec
+            app_stats[target]["used_count"] += 1
 
     # Chuỗi thời lượng theo từng ngày trong `window_days`
-    daily_usage_minutes: List[Dict[str, Any]] = []
+    daily_usage_minutes: list[dict[str, Any]] = []
     for offset in range(window_days):
         d = period_start_date + timedelta(days=offset)
-        mins_from_events = int(round(daily_seconds.get(d, 0) / 60.0))
+        mins_from_events = round(daily_seconds.get(d, 0) / 60.0)
         if d == today_date:
             mins = max(mins_from_events, max(0, int(device.used_minutes_today or 0)))
         else:
@@ -139,7 +144,7 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
         )
 
     # Chuỗi thời lượng theo từng tuần (4 tuần gần nhất — đáp ứng F3 Trang 8)
-    weekly_usage_by_week: List[Dict[str, Any]] = []
+    weekly_usage_by_week: list[dict[str, Any]] = []
     for w_idx in range(3, -1, -1):
         w_end = today_date - timedelta(days=w_idx * 7)
         w_start = w_end - timedelta(days=6)
@@ -147,7 +152,7 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
         w_blocks = 0
         for d_off in range(7):
             cur_d = w_start + timedelta(days=d_off)
-            m_ev = int(round(daily_seconds.get(cur_d, 0) / 60.0))
+            m_ev = round(daily_seconds.get(cur_d, 0) / 60.0)
             if cur_d == today_date:
                 m_ev = max(m_ev, max(0, int(device.used_minutes_today or 0)))
             w_mins += m_ev
@@ -167,10 +172,10 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
     daily_average_minutes = round(period_total_minutes / float(max(1, len(daily_usage_minutes))), 1)
 
     # Top 10 ứng dụng (sắp xếp theo tổng phút dùng giảm dần, sau đó tới số lần chặn)
-    ranked_apps: List[Dict[str, Any]] = []
+    ranked_apps: list[dict[str, Any]] = []
     for app_name, st in app_stats.items():
         dur_s = int(st["duration_seconds"])
-        dur_m = int(round(dur_s / 60.0)) if dur_s > 0 else 0
+        dur_m = round(dur_s / 60.0) if dur_s > 0 else 0
         if dur_s > 0 and dur_m == 0:
             dur_m = 1
         total_cnt = int(st["used_count"] + st["blocked_count"])
@@ -192,12 +197,13 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
     )
     top_apps = ranked_apps[:10]
     top_blocked_apps = [
-        a for a in sorted(ranked_apps, key=lambda x: (x["blocked_count"], x["name"]), reverse=True)
+        a
+        for a in sorted(ranked_apps, key=lambda x: (x["blocked_count"], x["name"]), reverse=True)
         if a["blocked_count"] > 0
     ][:10]
 
     # Top 10 tên miền (sắp xếp theo tổng lượt chặn + truy vấn giảm dần)
-    ranked_domains: List[Dict[str, Any]] = []
+    ranked_domains: list[dict[str, Any]] = []
     for dom_name, st in domain_stats.items():
         blk_cnt = int(st["blocked_count"])
         qry_cnt = int(st["queried_count"])
@@ -218,7 +224,8 @@ def _compute_report_data(db: Session, device: Device, days: int) -> Dict[str, An
     )
     top_domains = ranked_domains[:10]
     top_blocked_domains = [
-        d for d in sorted(ranked_domains, key=lambda x: (x["blocked_count"], x["name"]), reverse=True)
+        d
+        for d in sorted(ranked_domains, key=lambda x: (x["blocked_count"], x["name"]), reverse=True)
         if d["blocked_count"] > 0
     ][:10]
 
@@ -338,7 +345,9 @@ def export_usage_report_csv(
     writer = csv.writer(buf)
 
     writer.writerow(["BÁO CÁO MINH BẠCH SỬ DỤNG MÁY TÍNH — OPENGUARD KIDS"])
-    writer.writerow(["Trẻ em", device.child_name, "Thiết bị", f"{device.device_name} (#{device.id})"])
+    writer.writerow(
+        ["Trẻ em", device.child_name, "Thiết bị", f"{device.device_name} (#{device.id})"]
+    )
     writer.writerow(
         [
             "Kỳ thống kê (ngày)",
@@ -360,11 +369,15 @@ def export_usage_report_csv(
     writer.writerow(["2. TỔNG HỢP THEO TUẦN (4 TUẦN GẦN NHẤT)"])
     writer.writerow(["Tuần", "Từ ngày", "Đến ngày", "Tổng phút sử dụng", "Số lần tạm chặn"])
     for w in summary["weekly_usage_by_week"]:
-        writer.writerow([w["week_label"], w["start_date"], w["end_date"], w["used_minutes"], w["blocked_count"]])
+        writer.writerow(
+            [w["week_label"], w["start_date"], w["end_date"], w["used_minutes"], w["blocked_count"]]
+        )
     writer.writerow([])
 
     writer.writerow(["3. TOP 10 ỨNG DỤNG (.EXE)"])
-    writer.writerow(["Hạng", "Tên ứng dụng", "Thời lượng (phút)", "Số lượt ghi nhận", "Số lần bị chặn"])
+    writer.writerow(
+        ["Hạng", "Tên ứng dụng", "Thời lượng (phút)", "Số lượt ghi nhận", "Số lần bị chặn"]
+    )
     for idx, app_item in enumerate(summary["top_apps"], start=1):
         writer.writerow(
             [
@@ -384,7 +397,17 @@ def export_usage_report_csv(
     writer.writerow([])
 
     writer.writerow(["5. DANH SÁCH YÊU CẦU TƯƠNG TÁC CỦA TRẺ (NT3)"])
-    writer.writerow(["Mã YC", "Loại yêu cầu", "Số phút / Mục tiêu", "Lý do của trẻ", "Trạng thái", "Lời nhắn bố mẹ", "Thời điểm tạo"])
+    writer.writerow(
+        [
+            "Mã YC",
+            "Loại yêu cầu",
+            "Số phút / Mục tiêu",
+            "Lý do của trẻ",
+            "Trạng thái",
+            "Lời nhắn bố mẹ",
+            "Thời điểm tạo",
+        ]
+    )
     for req_item in summary["recent_requests"]:
         target_or_min = (
             f"+{req_item['requested_minutes']} phút"
