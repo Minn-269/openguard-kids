@@ -1,8 +1,8 @@
 {
-  "measured_at": "2026-11-25T15:35:06.192900Z",
+  "measured_at": "2026-12-29T00:35:57.063899Z",
   "sample_size_per_metric": 30,
   "environment": {
-    "os": "Windows 11 (10.0.26200)",
+    "os": "Windows 11 (10.0.26300)",
     "python": "3.13.7",
     "cpu_logical_cores": 16,
     "total_ram_gb": 31.49
@@ -14,75 +14,75 @@
       "mean": 0.05,
       "p50": 0.0,
       "p95": 0.0,
-      "max": 1.62,
-      "stdev": 0.3
+      "max": 1.61,
+      "stdev": 0.29
     },
     "agent_ram_idle_mb": {
       "count": 30,
-      "min": 31.29,
-      "mean": 31.29,
-      "p50": 31.29,
-      "p95": 31.29,
-      "max": 31.29,
-      "stdev": 0.0
+      "min": 39.86,
+      "mean": 39.87,
+      "p50": 39.87,
+      "p95": 39.88,
+      "max": 39.88,
+      "stdev": 0.01
     },
     "agent_cpu_peak_pct": {
       "count": 30,
-      "min": 3.23,
-      "mean": 6.69,
+      "min": 1.61,
+      "mean": 6.41,
       "p50": 6.47,
-      "p95": 9.02,
-      "max": 12.96,
-      "stdev": 1.94
+      "p95": 9.7,
+      "max": 11.32,
+      "stdev": 2.38
     },
     "agent_ram_peak_mb": {
       "count": 30,
-      "min": 31.39,
-      "mean": 31.76,
-      "p50": 31.75,
-      "p95": 31.94,
-      "max": 31.96,
-      "stdev": 0.13
+      "min": 40.03,
+      "mean": 40.29,
+      "p50": 40.31,
+      "p95": 40.36,
+      "max": 40.38,
+      "stdev": 0.07
     },
     "dns_without_agent_ms": {
       "count": 30,
-      "min": 0.088,
-      "mean": 0.108,
-      "p50": 0.098,
-      "p95": 0.178,
-      "max": 0.195,
-      "stdev": 0.029
+      "min": 0.366,
+      "mean": 0.682,
+      "p50": 0.685,
+      "p95": 1.037,
+      "max": 1.129,
+      "stdev": 0.232
     },
     "dns_with_agent_forward_ms": {
       "count": 30,
-      "min": 0.318,
-      "mean": 0.453,
-      "p50": 0.385,
-      "p95": 0.728,
-      "max": 0.918,
-      "stdev": 0.145
+      "min": 1.269,
+      "mean": 2.007,
+      "p50": 1.942,
+      "p95": 2.463,
+      "max": 3.272,
+      "stdev": 0.379
     },
     "dns_with_agent_intercept_ms": {
       "count": 30,
-      "min": 0.207,
-      "mean": 0.308,
-      "p50": 0.342,
-      "p95": 0.417,
-      "max": 0.626,
-      "stdev": 0.093
+      "min": 0.69,
+      "mean": 1.027,
+      "p50": 0.964,
+      "p95": 1.313,
+      "max": 2.8,
+      "stdev": 0.371
     },
     "dns_proxy_overhead_ms": {
-      "delta_p50_ms": 0.287,
-      "delta_p95_ms": 0.55
+      "delta_p50_ms": 1.257,
+      "delta_p95_ms": 1.426
     },
     "policy_dashboard_to_agent_ms": {
       "count": 30,
-      "min": 98.17,
-      "mean": 108.29,
-      "p50": 103.55,
-      "p95": 127.16,
-      "max": 128.16,
-      "stdev": 9.81
+      "min": 151.23,
+      "mean": 252.78,
+      "p50": 255.43,
+      "p95": 331.19,
+      "max": 345.79,
+      "stdev": 51.03
     }
   }
 }

@@ -565,7 +565,7 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> dict[str, float]:
     try:
         # Chờ máy chủ HTTPS sẵn sàng
         ready = False
-        with httpx.Client(verify=cert_path, timeout=3.0) as client:
+        with httpx.Client(verify=cert_path, timeout=3.0, trust_env=False) as client:
             for _ in range(60):
                 try:
                     if client.get(f"{https_url}/login").status_code == 200:
@@ -576,7 +576,7 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> dict[str, float]:
         if not ready:
             raise RuntimeError("Không thể khởi động OGK-Server HTTPS để đo độ trễ Policy")
 
-        with httpx.Client(verify=cert_path, timeout=10.0) as client:
+        with httpx.Client(verify=cert_path, timeout=10.0, trust_env=False) as client:
             username = "bench_parent_m4"
             password = "BenchPassword123!"
             client.post(
@@ -636,12 +636,14 @@ def run_policy_propagation_benchmark(tmp_dir: str) -> dict[str, float]:
             if "additional_headers" in ws_sig.parameters
             else {"extra_headers": {"X-Agent-Token": agent_token}}
         )
+        if "proxy" in ws_sig.parameters:
+            ws_hdr_kw["proxy"] = None
 
         async def _measure_30_policy_updates() -> list[float]:
             latencies: list[float] = []
             ws_endpoint = f"{wss_url}/commands/ws/{device_id}"
             async with websockets.connect(ws_endpoint, ssl=ssl_ctx, **ws_hdr_kw) as ws:
-                async with httpx.AsyncClient(verify=cert_path, timeout=10.0) as aclient:
+                async with httpx.AsyncClient(verify=cert_path, timeout=10.0, trust_env=False) as aclient:
                     auth_hdr = {"Authorization": f"Bearer {parent_token}"}
                     for idx in range(SAMPLE_COUNT):
                         _request_history.clear()
