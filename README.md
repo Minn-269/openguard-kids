@@ -13,7 +13,7 @@
 | `/dashboard` | [`ogk-server/web/`](ogk-server/web/) *(Giao diện Web phụ huynh responsive & màn hình minh bạch)* |
 | `/tests` | [`tests/`](tests/) và [`ogk-agent/test_stage2_local.py`](ogk-agent/test_stage2_local.py) *(9 bộ test, 100% PASS trên Windows 11)* |
 | `/docs/BaoCao.docx` · `BaoCaoKyThuatMang.pdf` | [`docs/BaoCao.docx`](docs/BaoCao.docx) · [`docs/BaoCaoKyThuatMang.pdf`](docs/BaoCaoKyThuatMang.pdf) |
-| `/docs/PRIVACY.md` · `THREATMODEL.md` · `AI_USAGE.md` | [`docs/PRIVACY.md`](docs/PRIVACY.md) · [`docs/THREATMODEL.md`](docs/THREATMODEL.md) · [`docs/AI_USAGE.md`](docs/AI_USAGE.md) *(+ [`NHAT_KY_SU_DUNG_AI.md`](docs/NHAT_KY_SU_DUNG_AI.md))* |
+| `/docs/PRIVACY.md` · `THREATMODEL.md` · `AI_USAGE.md` | [`docs/PRIVACY.md`](docs/PRIVACY.md) · [`docs/THREATMODEL.md`](docs/THREATMODEL.md) · [`docs/AI_USAGE.md`](docs/AI_USAGE.md) *(+ [`Nhật-ký-sử-dụng-AI.pdf`](docs/Nhật-ký-sử-dụng-AI.pdf))* |
 | `/demo/video.mp4` · `/README.md` | [`demo/video.mp4`](demo/) · [`README.md`](README.md) |
 
 ---
@@ -241,7 +241,7 @@ python tests/benchmark_m4_full.py
 - [`docs/PRIVACY.md`](docs/PRIVACY.md): Bảng ánh xạ toàn bộ trường dữ liệu $\leftrightarrow$ mục đích $\leftrightarrow$ thời hạn lưu 90 ngày $\leftrightarrow$ phân quyền xem, kèm **Phiên bản dành riêng cho học sinh tiểu học**.
 - [`docs/THREATMODEL.md`](docs/THREATMODEL.md): Phân tích mô hình mối đe dọa **STRIDE** ($\ge 8$ kịch bản, bao gồm *"chính trẻ là người tấn công"* và *"chống biến tướng thành stalkerware"*) kèm bảng đối chiếu **OWASP ASVS**.
 - [`docs/AI_USAGE.md`](docs/AI_USAGE.md): Khai báo minh bạch công cụ AI sử dụng ở từng phân hệ, phạm vi con người thiết kế và phương pháp kiểm chứng thực nghiệm.
-- [`docs/BaoCaoKyThuatMang_M3_M5.md`](docs/BaoCaoKyThuatMang_M3_M5.md) & [`docs/BaoCaoKyThuatMang_M4.md`](docs/BaoCaoKyThuatMang_M4.md): Các phụ lục kỹ thuật hệ thống và mạng (`M3`, `M4`, `M5`) kèm tệp số liệu đo thực tế `docs/m4_benchmark_results.json`.
+- [`docs/BaoCaoKyThuatMang.pdf`](docs/BaoCaoKyThuatMang.pdf) & [`docs/BaoCaoKyThuatMang.docx`](docs/BaoCaoKyThuatMang.docx): Phụ lục kỹ thuật hệ thống và mạng đầy đủ 6 hạng mục (`M1`–`M6`) kèm tệp số liệu đo thực tế [`docs/m4_benchmark_results.json`](docs/m4_benchmark_results.json).
 
 ### Khởi chạy nhanh (Windows) & Hướng dẫn vận hành
 
