@@ -139,6 +139,9 @@
                 </span>
             {% endif %}
             <span class="mono version" id="ver-badge-{{ dev.id }}" title="Phiên bản chính sách">v{{ dev.policy_version }}</span>
+            <button type="button" class="btn-outline" style="padding:4px 10px;font-size:12px;border-radius:8px;min-height:28px;"
+                    title="Chế độ tạm nghỉ của phụ huynh (tạm dừng kiểm soát trong 2 giờ, có ghi nhật ký)"
+                    onclick="sendParentPause({{ dev.id }}, 120, this.closest('article').dataset.child)">Tạm nghỉ 2h</button>
             <button type="button" class="btn-danger-link" title="Xóa toàn bộ dữ liệu của con tôi" aria-label="Xóa toàn bộ dữ liệu của con tôi"
                     onclick="purgeChildData({{ dev.id }}, this.closest('article').dataset.child)">{{ icon("trash") }}</button>
         </footer>
@@ -289,6 +292,21 @@ async function sendAddBonusTime(deviceId, minutes, childName) {
     track.setAttribute("aria-valuenow", percent);
     track.setAttribute("aria-valuetext", `${used} trên ${total} phút`);
     showBanner("success", `Đã thưởng ${minutes} phút cho ${childName}. ${deliveryNote(data)}`);
+}
+
+async function sendParentPause(deviceId, minutes, childName) {
+    if (!window.confirm(`Bật chế độ tạm nghỉ ${minutes} phút (2 giờ) cho ${childName}? Toàn bộ kiểm soát sẽ tạm dừng và được ghi vào Nhật ký kiểm toán.`)) return;
+    try {
+        const res = await fetch(`/commands/${deviceId}/parent-pause`, {
+            method: "POST", credentials: "same-origin", headers: getAuthHeaders(),
+            body: JSON.stringify({ minutes, reason: `Phụ huynh bật chế độ tạm nghỉ ${minutes} phút` })
+        });
+        const data = await res.json();
+        if (!res.ok) return showBanner("error", data.detail || "Không thể bật chế độ tạm nghỉ.");
+        showBanner("success", `Đã bật chế độ tạm nghỉ ${minutes} phút cho ${childName} (đã ghi Nhật ký kiểm toán). ${deliveryNote(data)}`);
+    } catch {
+        showBanner("error", "Không thể kết nối máy chủ.");
+    }
 }
 
 async function purgeChildData(deviceId, childName) {

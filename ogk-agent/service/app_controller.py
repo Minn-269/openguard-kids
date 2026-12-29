@@ -245,3 +245,41 @@ class AppController:
             except Exception:
                 pass
         return None
+
+    def poll_app_lifecycle_events(
+        self,
+        watched_exes: set[str] | list[str] | None = None,
+    ) -> list[dict[str, str]]:
+        """
+        Bổ sung theo dõi vòng đời mở/đóng ứng dụng chuẩn lược đồ F3 (`app_start` / `app_stop`):
+          - So sánh tập tiến trình người dùng hiện chạy với chu kỳ trước đó.
+          - Trả về danh sách sự kiện tối thiểu dữ liệu: `{"type": "app_start"|"app_stop", "subject": "<exe>"}`.
+        """
+        if not hasattr(self, "_seen_running_apps"):
+            self._seen_running_apps: set[str] = set()
+
+        watched_norm = (
+            {str(x).strip().lower() for x in watched_exes if x} if watched_exes else None
+        )
+        current_apps: set[str] = set()
+        for proc in psutil.process_iter(["name"]):
+            try:
+                raw = proc.info.get("name")
+                if not raw:
+                    continue
+                exe = str(raw).strip().lower()
+                if exe in SAFE_SYSTEM_EXES:
+                    continue
+                if watched_norm is not None and exe not in watched_norm:
+                    continue
+                current_apps.add(exe)
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                continue
+
+        events: list[dict[str, str]] = []
+        for started in sorted(current_apps - self._seen_running_apps):
+            events.append({"type": "app_start", "subject": started})
+        for stopped in sorted(self._seen_running_apps - current_apps):
+            events.append({"type": "app_stop", "subject": stopped})
+        self._seen_running_apps = current_apps
+        return events

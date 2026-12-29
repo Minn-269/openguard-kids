@@ -296,6 +296,7 @@ class OGKServiceRunner:
             dns_proxy=self.dns_proxy,
             ipc_server=None,
             hmac_secret=hmac_secret,
+            on_strict_tray_loss_stop=self.stop,
         )
 
         # 6. Client đồng bộ Heartbeat 60s + WebSocket (chỉ bật nếu thiết bị đã ghép nối qua enroll_cli.py)

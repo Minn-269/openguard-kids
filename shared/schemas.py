@@ -63,6 +63,14 @@ class PolicyPayload(BaseModel):
         default_factory=list,
         description="Danh sách ứng dụng học tập luôn được phép chạy (ví dụ: ['code.exe', 'winword.exe'])",
     )
+    app_group_budgets: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description=(
+            "Ngân sách thời gian độc lập theo nhóm ứng dụng (F1 Nên có), "
+            "VD: {'hoc_tap': {'apps': ['code.exe'], 'limit_minutes': 0}, "
+            "'tro_choi': {'apps': ['roblox.exe'], 'limit_minutes': 45}}"
+        ),
+    )
     web_filter: WebFilter = Field(default_factory=WebFilter)
     dns_blacklist: list[str] = Field(
         default_factory=list,
@@ -141,7 +149,7 @@ class EmergencyCommandPayload(BaseModel):
 
     command: str = Field(
         ...,
-        description="LOCK_NOW | UNLOCK_NOW | ADD_TIME | RELOAD_POLICY | REQUEST_DECISION | PURGE_CACHE",
+        description="LOCK_NOW | UNLOCK_NOW | ADD_TIME | RELOAD_POLICY | REQUEST_DECISION | PURGE_CACHE | PARENT_PAUSE",
     )
     params: dict[str, Any] = Field(default_factory=dict)
     issued_at: datetime = Field(default_factory=datetime.utcnow)

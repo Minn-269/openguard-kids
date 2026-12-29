@@ -132,6 +132,10 @@ def receive_agent_heartbeat(
         payload.feed_status.model_dump(exclude_none=True) if payload.feed_status else None
     )
 
+    # Lấy policy_id hiện hành để gắn vào sự kiện F3 nếu Agent không truyền tường minh
+    device_policy = db.query(Policy).filter(Policy.device_id == device.id).first()
+    active_policy_id = device_policy.id if device_policy is not None else None
+
     # Bước 2: Lưu lô sự kiện có kiểm tra `idempotency_key` chống trùng và cắt URL (NT2)
     seen_keys = set()
     for item in payload.events_batch:
@@ -150,6 +154,8 @@ def receive_agent_heartbeat(
         clean_target = _sanitize_target_name(item.target_name)
         new_event = Event(
             device_id=device.id,
+            child_id=getattr(item, "child_id", None) or payload.child_id or device.child_id,
+            policy_id=getattr(item, "policy_id", None) or active_policy_id,
             idempotency_key=idem_key,
             event_type=item.event_type,
             target_name=clean_target,

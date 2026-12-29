@@ -59,13 +59,24 @@ def init_db():
         with engine.begin() as conn:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
             columns = conn.exec_driver_sql("PRAGMA table_info(policies)")
-            if "web_filter_json" not in {row[1] for row in columns}:
+            policy_cols = {row[1] for row in columns}
+            if "web_filter_json" not in policy_cols:
                 conn.exec_driver_sql(
                     "ALTER TABLE policies ADD COLUMN web_filter_json JSON DEFAULT '{}'"
+                )
+            if "app_group_budgets_json" not in policy_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE policies ADD COLUMN app_group_budgets_json JSON DEFAULT '{}'"
                 )
             columns = conn.exec_driver_sql("PRAGMA table_info(devices)")
             if "feed_status_json" not in {row[1] for row in columns}:
                 conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN feed_status_json JSON")
+            columns = conn.exec_driver_sql("PRAGMA table_info(events)")
+            event_cols = {row[1] for row in columns}
+            if "child_id" not in event_cols:
+                conn.exec_driver_sql("ALTER TABLE events ADD COLUMN child_id INTEGER")
+            if "policy_id" not in event_cols:
+                conn.exec_driver_sql("ALTER TABLE events ADD COLUMN policy_id INTEGER")
         print(
             "[Cơ sở dữ liệu] Đã khởi tạo thành công các bảng trong SQLite trung tâm (chế độ WAL đã bật)."
         )

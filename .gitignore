@@ -53,3 +53,4 @@ Thumbs.db
 # Nháp trung gian soạn báo cáo (giữ cục bộ để chỉnh sửa / build lại Word)
 docs/report_drafts/
 docs/DAN_Y_BAO_CAO.md
+runtime/

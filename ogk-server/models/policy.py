@@ -18,6 +18,7 @@ class Policy(Base):
     app_blacklist_json = Column(JSON, default=list)
     app_blacklist_sha256_json = Column(JSON, default=list)
     app_whitelist_json = Column(JSON, default=list)
+    app_group_budgets_json = Column(JSON, default=dict)
     dns_blacklist_json = Column(JSON, default=list)
     web_filter_json = Column(JSON, default=dict)
     safe_search_enabled = Column(Boolean, default=True, nullable=False)

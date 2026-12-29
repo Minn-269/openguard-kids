@@ -44,8 +44,10 @@ from api.deps import get_authenticated_device, get_current_parent
 from shared.constants import (
     CMD_ADD_TIME,
     CMD_LOCK_NOW,
+    CMD_PARENT_PAUSE,
     CMD_REQUEST_DECISION,
     CMD_UNLOCK_NOW,
+    PARENT_PAUSE_DEFAULT_MINUTES,
 )
 from shared.schemas import AccessRequestCreate
 from shared.web_policy import approved_host
@@ -67,6 +69,20 @@ class AddTimeRequest(BaseModel):
 
     minutes: int = Field(15, ge=1, le=720, description="Số phút cộng thêm (VD: 15, 30)")
     parent_note: str | None = Field(None, description="Lời nhắn gửi xuống máy trẻ")
+
+
+class ParentPauseRequest(BaseModel):
+    """Chế độ 'Tạm nghỉ của phụ huynh' — tạm dừng toàn bộ kiểm soát trong N phút (mặc định 120p = 2 giờ, F4)."""
+
+    minutes: int = Field(
+        PARENT_PAUSE_DEFAULT_MINUTES,
+        ge=0,
+        le=240,
+        description="Số phút tạm nghỉ (0 = hủy tạm nghỉ ngay, mặc định 120 phút = 2 giờ)",
+    )
+    reason: str | None = Field(
+        None, max_length=256, description="Lý do tạm nghỉ hiển thị minh bạch cho trẻ"
+    )
 
 
 class DecideAccessRequestPayload(BaseModel):
@@ -573,5 +589,61 @@ async def parent_decide_request(
         "target_name": req_obj.target_name,
         "parent_note": req_obj.parent_note,
         "policy_version": int(policy.version or 1),
+        "ws_delivered": ws_delivered,
+    }
+
+
+@router.post("/{device_id}/parent-pause")
+async def parent_pause_controls(
+    device_id: int,
+    payload: ParentPauseRequest,
+    request: Request,
+    current_parent: Parent = Depends(get_current_parent),
+    db: Session = Depends(get_db),
+):
+    """
+    Chế độ 'Tạm nghỉ của phụ huynh' (F4 — Có thì tốt):
+    Tạm dừng toàn bộ kiểm soát thời gian, chặn ứng dụng và lọc web trong tối đa 2 giờ (mặc định 120 phút),
+    ghi đầy đủ vào Nhật ký kiểm toán (AuditLog) và đẩy lệnh tức thời qua WebSocket (< 5s).
+    """
+    device = _get_owned_device_or_error(db, device_id, current_parent)
+    minutes = max(0, min(240, int(payload.minutes)))
+    clean_reason = (
+        (payload.reason or "").strip()
+        or (
+            f"Phụ huynh bật chế độ tạm nghỉ kiểm soát trong {minutes} phút"
+            if minutes > 0
+            else "Phụ huynh kết thúc chế độ tạm nghỉ và khôi phục kiểm soát"
+        )
+    )
+
+    client_ip = request.client.host if request and request.client else None
+    action_name = "PARENT_PAUSE_2H" if minutes > 0 else "PARENT_PAUSE_CANCELLED"
+    record_audit_log(
+        db=db,
+        actor=f"Parent:{current_parent.username}",
+        action=action_name,
+        details=f"{clean_reason} trên thiết bị #{device.id} ('{device.child_name}')",
+        device_id=device.id,
+        ip_address=client_ip,
+        old_value='{"parent_pause_active":false}',
+        new_value=json.dumps(
+            {"parent_pause_active": minutes > 0, "minutes": minutes, "reason": clean_reason},
+            ensure_ascii=False,
+        ),
+    )
+
+    ws_delivered = await ws_manager.send_command(
+        device.id,
+        CMD_PARENT_PAUSE,
+        {"minutes": minutes, "reason": clean_reason},
+    )
+
+    return {
+        "ok": True,
+        "device_id": device.id,
+        "parent_pause_active": minutes > 0,
+        "minutes": minutes,
+        "reason": clean_reason,
         "ws_delivered": ws_delivered,
     }

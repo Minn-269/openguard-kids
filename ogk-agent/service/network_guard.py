@@ -449,8 +449,117 @@ class WindowsDNSGuard:
                 dry_run=False,
                 only_from_backup=not self.manage_system_dns,
             )
+            self.remove_outbound_dns_firewall_block()
             self._applied_in_session = False
             return ok
+
+    def detect_dns_tampering(
+        self,
+        adapters_override: list[dict[str, Any]] | None = None,
+        expected_dns: str = "127.0.0.1",
+    ) -> list[dict[str, Any]]:
+        """
+        Phát hiện tình huống người dùng tự đổi DNS card mạng Windows sang máy chủ ngoài (VD: 8.8.8.8)
+        thay vì LocalDNSProxy `127.0.0.1` (F2 — Nên có, Trang 7 PDF).
+        Hỗ trợ truyền `adapters_override` để kiểm thử tự động an toàn không đụng card mạng thật.
+        """
+        adapters = (
+            adapters_override
+            if adapters_override is not None
+            else (
+                [
+                    item
+                    for item in _query_windows_adapters_dns_state()
+                    if not is_virtual_or_vpn_adapter(
+                        str(item.get("name", "")), str(item.get("description", ""))
+                    )
+                ]
+                if os.name == "nt"
+                else []
+            )
+        )
+        tampered: list[dict[str, Any]] = []
+        for item in adapters:
+            v4_tokens = _split_reg_ip_tokens(item.get("static_ipv4", ""))
+            # Card bị đổi sang DNS ngoài (VD: 8.8.8.8 / 1.1.1.1) hoặc bị trả về DHCP không chứa 127.0.0.1
+            external = [ip for ip in v4_tokens if ip not in (expected_dns, "::1")]
+            if external or expected_dns not in v4_tokens:
+                tampered.append(
+                    {
+                        "ifIndex": item.get("ifIndex"),
+                        "name": item.get("name", ""),
+                        "detected_dns": v4_tokens,
+                        "external_dns": external,
+                    }
+                )
+        return tampered
+
+    def enforce_dns_integrity(
+        self,
+        reassert: bool = True,
+        adapters_override: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """
+        Giám sát chống đổi DNS thủ công (F2 Nên có):
+        Nếu phát hiện card mạng bị đổi khỏi `127.0.0.1` (VD: đổi sang `8.8.8.8`),
+        ghi nhận cảnh báo và (khi `manage_system_dns=True` & `reassert=True`) tự động ép lại `127.0.0.1`.
+        """
+        tampered = self.detect_dns_tampering(adapters_override=adapters_override)
+        reasserted = False
+        if tampered:
+            logger.warning(
+                f"[NetworkGuard][DNS-TAMPER] Phát hiện đổi DNS thủ công trên {len(tampered)} card mạng: {tampered}"
+            )
+            if reassert and self.manage_system_dns and adapters_override is None and os.name == "nt":
+                reasserted = self.apply_local_dns(ipv6_enabled=False)
+        return {
+            "tampered": bool(tampered),
+            "adapters": tampered,
+            "reasserted": reasserted,
+        }
+
+    def apply_outbound_dns_firewall_block(self, dry_run: bool = False) -> dict[str, Any]:
+        """
+        Bổ sung tùy chọn chặn outbound UDP/TCP cổng 53 ra ngoài từ các tiến trình khác
+        (kích hoạt khi đặt `OGK_BLOCK_EXTERNAL_DNS_53=1`, tự động gỡ sạch khi `restore()`).
+        """
+        rule_name = "OGK_Block_External_DNS_53"
+        cmd = [
+            "netsh",
+            "advfirewall",
+            "firewall",
+            "add",
+            "rule",
+            f"name={rule_name}",
+            "dir=out",
+            "action=block",
+            "protocol=UDP",
+            "remoteport=53",
+            "remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255",
+        ]
+        if dry_run or os.name != "nt":
+            return {"rule_name": rule_name, "command": " ".join(cmd), "applied": False, "dry_run": True}
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=6.0, check=False, creationflags=_creation_flags()
+        )
+        return {"rule_name": rule_name, "command": " ".join(cmd), "applied": proc.returncode == 0, "dry_run": False}
+
+    def remove_outbound_dns_firewall_block(self) -> bool:
+        """Gỡ sạch rule Firewall chặn cổng 53 (nếu từng tạo) khi dừng/gỡ Agent."""
+        if os.name != "nt":
+            return False
+        try:
+            proc = subprocess.run(
+                ["netsh", "advfirewall", "firewall", "delete", "rule", "name=OGK_Block_External_DNS_53"],
+                capture_output=True,
+                text=True,
+                timeout=6.0,
+                check=False,
+                creationflags=_creation_flags(),
+            )
+            return proc.returncode == 0
+        except Exception:
+            return False
 
     def recover_if_port53_unavailable(self) -> bool:
         """

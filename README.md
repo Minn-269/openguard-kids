@@ -4,6 +4,18 @@
 
 [Kiến trúc và luồng dữ liệu](docs/KIEN_TRUC.md) · [Tra cứu từng tệp](docs/DANH_MUC_TEP.md) · [Bảo vệ web](#bảo-vệ-web-thông-minh)
 
+### Ánh xạ nhanh 11 sản phẩm nộp bài (Mục 8 đề bài PDF)
+
+| Hạng mục theo Mục 8 PDF | Đường dẫn thực tế trong kho mã nguồn |
+| :--- | :--- |
+| `/agent` | [`ogk-agent/`](ogk-agent/) *(Windows Service, DNS Proxy, AppController, Tray UI, Installer)* |
+| `/server` | [`ogk-server/`](ogk-server/) *(FastAPI, SQLite WAL, Auth/RBAC, Policy HMAC, WebSocket, `seed.py`)* |
+| `/dashboard` | [`ogk-server/web/`](ogk-server/web/) *(Giao diện Web phụ huynh responsive & màn hình minh bạch)* |
+| `/tests` | [`tests/`](tests/) và [`ogk-agent/test_stage2_local.py`](ogk-agent/test_stage2_local.py) *(9 bộ test, 100% PASS trên Windows 11)* |
+| `/docs/BaoCao.docx` · `BaoCaoKyThuatMang.pdf` | [`docs/BaoCao.docx`](docs/BaoCao.docx) · [`docs/BaoCaoKyThuatMang.pdf`](docs/BaoCaoKyThuatMang.pdf) |
+| `/docs/PRIVACY.md` · `THREATMODEL.md` · `AI_USAGE.md` | [`docs/PRIVACY.md`](docs/PRIVACY.md) · [`docs/THREATMODEL.md`](docs/THREATMODEL.md) · [`docs/AI_USAGE.md`](docs/AI_USAGE.md) *(+ [`NHAT_KY_SU_DUNG_AI.md`](docs/NHAT_KY_SU_DUNG_AI.md))* |
+| `/demo/video.mp4` · `/README.md` | [`demo/video.mp4`](demo/) · [`README.md`](README.md) |
+
 ---
 
 ## 1. Giới Thiệu & Nhóm Thực Hiện (03 Sinh Viên)

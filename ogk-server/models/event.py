@@ -9,6 +9,8 @@ class Event(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     device_id = Column(Integer, ForeignKey("devices.id"), index=True, nullable=False)
+    child_id = Column(Integer, index=True, nullable=True)
+    policy_id = Column(Integer, nullable=True)
     idempotency_key = Column(String(64), unique=True, index=True, nullable=True)
     event_type = Column(String(64), index=True, nullable=False)
     target_name = Column(String(256), nullable=False)

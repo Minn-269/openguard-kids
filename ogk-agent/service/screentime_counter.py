@@ -184,3 +184,69 @@ class ScreenTimeCounter:
             win32ts.WTSDisconnectSession(win32ts.WTS_CURRENT_SERVER_HANDLE, session_id, False)
         except Exception as e:
             logger.error(f"[LOCK] Không thể khóa màn hình: {e}")
+
+
+class AppGroupBudgetTracker:
+    """
+    Bộ đếm ngân sách thời gian độc lập theo từng nhóm ứng dụng (F1 — Nên có, Trang 6 PDF):
+      - Mỗi nhóm ứng dụng (VD: `hoc_tap`, `tro_choi`) có một bộ đếm giây sử dụng riêng hoàn toàn
+        độc lập với bộ đếm tổng ngày và độc lập với các nhóm khác.
+      - `limit_minutes == 0`: không giới hạn thời gian (ví dụ nhóm `hoc_tap`: VS Code, Word...).
+      - `limit_minutes > 0`: khi tổng giây sử dụng của nhóm vượt `limit_minutes * 60`, trả về danh sách
+        ứng dụng thuộc nhóm đó để `AppController` đóng riêng nhóm quá hạn mà không ảnh hưởng nhóm học tập.
+    """
+
+    def __init__(self):
+        self.used_seconds_by_group: dict[str, int] = {}
+
+    def reset_for_new_day(self) -> None:
+        self.used_seconds_by_group.clear()
+
+    def record_tick(
+        self,
+        running_exes: set[str] | list[str],
+        group_budgets: dict[str, dict] | None,
+        elapsed_seconds: float,
+    ) -> list[str]:
+        if not group_budgets or elapsed_seconds <= 0:
+            return []
+        running_norm = {str(x).strip().lower() for x in (running_exes or []) if x}
+        exceeded_exes: list[str] = []
+        delta = max(0, round(float(elapsed_seconds)))
+
+        for group_name, cfg in group_budgets.items():
+            if not isinstance(cfg, dict):
+                continue
+            apps = {str(a).strip().lower() for a in (cfg.get("apps") or []) if a and str(a).strip()}
+            if not apps:
+                continue
+            active_in_group = running_norm & apps
+            if active_in_group:
+                self.used_seconds_by_group[group_name] = (
+                    int(self.used_seconds_by_group.get(group_name, 0)) + delta
+                )
+            limit_minutes = int(cfg.get("limit_minutes", 0) or 0)
+            if (
+                limit_minutes > 0
+                and self.used_seconds_by_group.get(group_name, 0) >= limit_minutes * 60
+            ):
+                for exe in sorted(active_in_group):
+                    if exe not in exceeded_exes:
+                        exceeded_exes.append(exe)
+        return exceeded_exes
+
+    def get_summary(self, group_budgets: dict[str, dict] | None) -> dict[str, dict]:
+        summary: dict[str, dict] = {}
+        for group_name, cfg in (group_budgets or {}).items():
+            if not isinstance(cfg, dict):
+                continue
+            used_sec = int(self.used_seconds_by_group.get(group_name, 0))
+            limit_min = int(cfg.get("limit_minutes", 0) or 0)
+            summary[group_name] = {
+                "used_seconds": used_sec,
+                "used_minutes": used_sec // 60,
+                "limit_minutes": limit_min,
+                "unlimited": limit_min <= 0,
+                "exceeded": limit_min > 0 and used_sec >= limit_min * 60,
+            }
+        return summary

@@ -85,6 +85,7 @@ def _policy_to_unsigned_dict(policy: Policy) -> dict[str, Any]:
 
     safe_search = getattr(policy, "safe_search_enabled", True)
     sha256_list = getattr(policy, "app_blacklist_sha256_json", None) or []
+    group_budgets = getattr(policy, "app_group_budgets_json", None) or {}
 
     return {
         "version": int(policy.version or 1),
@@ -95,6 +96,7 @@ def _policy_to_unsigned_dict(policy: Policy) -> dict[str, Any]:
         "blocked_hours": normalized_blocked,
         "app_blacklist": list(policy.app_blacklist_json or []),
         "app_whitelist": list(policy.app_whitelist_json or []),
+        "app_group_budgets": dict(group_budgets) if isinstance(group_budgets, dict) else {},
         "dns_blacklist": list(policy.dns_blacklist_json or []),
         "web_filter": WebFilter.model_validate(policy.web_filter_json or {}).model_dump(),
         "app_blacklist_sha256": list(sha256_list),
@@ -236,6 +238,17 @@ async def update_device_policy(
         policy.app_blacklist_sha256_json = _clean_string_list(payload.app_blacklist_sha256)
     if "app_whitelist" in fields_set:
         policy.app_whitelist_json = _clean_string_list(payload.app_whitelist)
+    if "app_group_budgets" in fields_set:
+        cleaned_groups: dict[str, dict[str, Any]] = {}
+        for g_name, g_cfg in (payload.app_group_budgets or {}).items():
+            clean_g = str(g_name).strip().lower()
+            if not clean_g or not isinstance(g_cfg, dict):
+                continue
+            cleaned_groups[clean_g] = {
+                "apps": _clean_string_list(g_cfg.get("apps")),
+                "limit_minutes": max(0, min(1440, int(g_cfg.get("limit_minutes", 0) or 0))),
+            }
+        policy.app_group_budgets_json = cleaned_groups
     if "dns_blacklist" in fields_set:
         policy.dns_blacklist_json = _clean_string_list(payload.dns_blacklist, strip_dots=True)
     if "web_filter" in fields_set:

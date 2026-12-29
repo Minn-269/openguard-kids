@@ -53,6 +53,7 @@ CMD_ADD_TIME = getattr(_shared_constants, "CMD_ADD_TIME", "ADD_TIME")
 CMD_RELOAD_POLICY = getattr(_shared_constants, "CMD_RELOAD_POLICY", "RELOAD_POLICY")
 CMD_REQUEST_DECISION = getattr(_shared_constants, "CMD_REQUEST_DECISION", "REQUEST_DECISION")
 CMD_PURGE_CACHE = getattr(_shared_constants, "CMD_PURGE_CACHE", "PURGE_CACHE")
+CMD_PARENT_PAUSE = getattr(_shared_constants, "CMD_PARENT_PAUSE", "PARENT_PAUSE")
 
 DEFAULT_POLICY_HMAC_SECRET = "CHANGE_ME_IN_PRODUCTION_SUPER_SECRET_KEY"
 DEFAULT_POLICY_MAX_OFFLINE_DAYS = 7
@@ -85,6 +86,7 @@ class PolicyEnforcer:
         grace_period_seconds: int | None = None,
         max_offline_days: int = DEFAULT_POLICY_MAX_OFFLINE_DAYS,
         sync_client=None,
+        on_strict_tray_loss_stop=None,
     ):
         self.local_cache = local_cache
         self.counter = screentime_counter
@@ -115,6 +117,19 @@ class PolicyEnforcer:
 
         # Trạng thái chống lạm dụng (F5) và hết hạn chính sách ngoại tuyến (F4)
         self.enforcement_paused: bool = False
+        self._on_strict_tray_loss_stop = on_strict_tray_loss_stop
+        self._strict_stop_triggered: bool = False
+        # Trạng thái 'Tạm nghỉ của phụ huynh' 2 giờ (F4 — Có thì tốt)
+        self._parent_pause_until_mono: float | None = None
+        self.parent_pause_reason: str = ""
+        # Bộ đếm ngân sách độc lập theo nhóm ứng dụng (F1 — Nên có)
+        try:
+            from service.screentime_counter import AppGroupBudgetTracker
+
+            self.app_group_tracker = AppGroupBudgetTracker()
+        except Exception:
+            self.app_group_tracker = None
+        self._last_group_tick_mono: float = time.monotonic()
         self.last_server_sync_at: datetime | None = None
         self._fail_open_logged: bool = False
         self._last_dns_rules_snapshot: tuple | None = None
@@ -151,16 +166,37 @@ class PolicyEnforcer:
             return {}
         return cached
 
+    def is_parent_pause_active(self) -> bool:
+        """Kiểm tra chế độ 'Tạm nghỉ của phụ huynh' (tối đa 2 giờ, F4) có đang hiệu lực không."""
+        with self._lock:
+            if self._parent_pause_until_mono is None:
+                return False
+            if time.monotonic() >= self._parent_pause_until_mono:
+                self._parent_pause_until_mono = None
+                self.parent_pause_reason = ""
+                return False
+            return True
+
+    def get_parent_pause_remaining_minutes(self) -> int:
+        with self._lock:
+            if self._parent_pause_until_mono is None:
+                return 0
+            rem = self._parent_pause_until_mono - time.monotonic()
+            return max(0, math.ceil(rem / 60.0))
+
     def _update_dns_pause_state(self) -> None:
         """
         Đồng bộ trạng thái tạm dừng lọc web xuống `LocalDNSProxy` khi:
           - Tray UI mất nhịp tim (Anti-Stalkerware F5: `enforcement_paused == True`), hoặc
-          - Mất liên lạc Server quá 7 ngày (`FAIL_OPEN_WITH_DEFAULT_QUOTA`: `is_policy_expired() == True`).
+          - Mất liên lạc Server quá 7 ngày (`FAIL_OPEN_WITH_DEFAULT_QUOTA`: `is_policy_expired() == True`), hoặc
+          - Phụ huynh đang bật chế độ 'Tạm nghỉ 2 giờ' (`is_parent_pause_active() == True`).
         Nhờ đó máy trẻ không bao giờ bị khóa chết Internet vĩnh viễn bởi luật chặn cũ hay chế độ `strict`.
         """
         if not self.dns_proxy:
             return
-        should_pause = bool(self.enforcement_paused or self.is_policy_expired())
+        should_pause = bool(
+            self.enforcement_paused or self.is_policy_expired() or self.is_parent_pause_active()
+        )
         if callable(getattr(self.dns_proxy, "set_filtering_paused", None)):
             self.dns_proxy.set_filtering_paused(should_pause)
         else:
@@ -505,7 +541,7 @@ class PolicyEnforcer:
             self._update_dns_pause_state()
             return
 
-        # 3. Chống lạm dụng (Anti-stalkerware F5): tạm ngưng chặn nếu Tray UI không gửi nhịp tim
+        # 3. Chống lạm dụng (Anti-stalkerware F5): tạm ngưng chặn (và tự dừng Service nếu bật strict mode)
         if not self._is_tray_ui_alive():
             if not self.enforcement_paused:
                 logger.warning(
@@ -514,6 +550,19 @@ class PolicyEnforcer:
                 )
             self.enforcement_paused = True
             self._update_dns_pause_state()
+            if (
+                getattr(self.ipc_server, "require_tray_ui", False)
+                and callable(self._on_strict_tray_loss_stop)
+                and not self._strict_stop_triggered
+            ):
+                self._strict_stop_triggered = True
+                logger.warning(
+                    "[ANTI-STALKERWARE][STRICT] Không thể hiển thị biểu tượng Tray UI -> gọi tự dừng tiến trình OGK-Agent (F5)."
+                )
+                try:
+                    self._on_strict_tray_loss_stop()
+                except Exception as exc:
+                    logger.debug(f"[ANTI-STALKERWARE] Lỗi khi gọi stop callback: {exc}")
             return
 
         if self.enforcement_paused:
@@ -521,6 +570,11 @@ class PolicyEnforcer:
                 "[ANTI-STALKERWARE] Tray UI đã hoạt động trở lại — khôi phục thực thi chính sách."
             )
             self.enforcement_paused = False
+
+        # 3b. Chế độ 'Tạm nghỉ của phụ huynh' 2 giờ (F4 — Có thì tốt): tạm dừng toàn bộ kiểm soát
+        if self.is_parent_pause_active():
+            self._update_dns_pause_state()
+            return
 
         # 4. Cơ chế chính sách hết hạn sau N=7 ngày mất kết nối (FAIL_OPEN_WITH_DEFAULT_QUOTA - F4)
         policy_expired = self.is_policy_expired()
@@ -617,6 +671,31 @@ class PolicyEnforcer:
             app_whitelist = list(self.current_policy.get("app_whitelist", []))
             app_blacklist_sha256 = list(self.current_policy.get("app_blacklist_sha256", []))
             is_study_hour = bool(self.current_policy.get("is_study_hour", False))
+            app_group_budgets = dict(self.current_policy.get("app_group_budgets") or {})
+
+        # 6b. Ngân sách thời gian độc lập theo nhóm ứng dụng (F1 — Nên có, chỉ chạy khi có cấu hình)
+        if app_group_budgets and self.app_group_tracker is not None:
+            now_mono = time.monotonic()
+            group_delta = max(0.0, min(10.0, now_mono - self._last_group_tick_mono))
+            self._last_group_tick_mono = now_mono
+            try:
+                import psutil as _psutil
+
+                running_names = {
+                    (p.info.get("name") or "").lower()
+                    for p in _psutil.process_iter(["name"])
+                    if p.info.get("name")
+                }
+            except Exception:
+                running_names = set()
+            exceeded_group_exes = self.app_group_tracker.record_tick(
+                running_exes=running_names,
+                group_budgets=app_group_budgets,
+                elapsed_seconds=group_delta,
+            )
+            for exe in exceeded_group_exes:
+                if exe not in app_blacklist:
+                    app_blacklist.append(exe)
 
         self.app_controller.scan_and_enforce(
             blacklist_exes=app_blacklist,
@@ -893,6 +972,42 @@ class PolicyEnforcer:
                 "command": command,
                 "handled": True,
                 "purged_events": purged_count,
+            }
+
+        if command == CMD_PARENT_PAUSE:
+            raw_mins = params.get("minutes", 120)
+            try:
+                pause_minutes = max(0, min(240, int(raw_mins)))
+            except (TypeError, ValueError):
+                pause_minutes = 120
+            pause_reason = str(
+                params.get("reason") or f"Phụ huynh bật chế độ tạm nghỉ trong {pause_minutes} phút"
+            ).strip()
+            with self._lock:
+                if pause_minutes > 0:
+                    self._parent_pause_until_mono = time.monotonic() + (pause_minutes * 60.0)
+                    self.parent_pause_reason = pause_reason
+                else:
+                    self._parent_pause_until_mono = None
+                    self.parent_pause_reason = ""
+            self._update_dns_pause_state()
+            self.push_ui_notification(
+                notif_type="PARENT_PAUSE",
+                title=(
+                    f"Bố mẹ bật tạm nghỉ ({pause_minutes} phút)"
+                    if pause_minutes > 0
+                    else "Bố mẹ đã kết thúc chế độ tạm nghỉ"
+                ),
+                message=pause_reason,
+                extra={"minutes": pause_minutes},
+            )
+            logger.info(f"[EmergencyCmd] Thực thi PARENT_PAUSE (minutes={pause_minutes}).")
+            return {
+                "ok": True,
+                "command": command,
+                "handled": True,
+                "parent_pause_active": pause_minutes > 0,
+                "minutes": pause_minutes,
             }
 
         logger.warning(f"[EmergencyCmd] Không nhận diện được lệnh WebSocket: '{command}'")
