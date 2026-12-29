@@ -9,6 +9,8 @@ MỤC TIÊU: Cấu hình trung tâm cho OGK-Server theo chuẩn bảo mật F5:
             CSRF và danh sách tài khoản quản trị (`admin`).
 """
 
+import hashlib
+import hmac
 import logging
 import os
 import secrets
@@ -94,8 +96,21 @@ class Settings:
         os.getenv("OGK_DB_URL") or os.getenv("DATABASE_URL") or "sqlite:///./ogk_central.db"
     )
 
-    # Khóa bí mật ký JWT & HMAC-SHA256 (đọc từ biến môi trường, không hardcode)
+    # Khóa bí mật ký JWT & khóa riêng ký HMAC-SHA256 cho Policy (đọc từ biến môi trường, không hardcode)
     JWT_SECRET_KEY: str = _resolve_jwt_secret(ENVIRONMENT)
+    POLICY_HMAC_SECRET: str = (
+        (os.getenv("OGK_POLICY_HMAC_SECRET") or "").strip()
+        if len((os.getenv("OGK_POLICY_HMAC_SECRET") or "").strip()) >= 32
+        else (
+            hmac.new(
+                JWT_SECRET_KEY.encode("utf-8"),
+                b"ogk-policy-hmac-key-v1",
+                hashlib.sha256,
+            ).hexdigest()
+            if ENVIRONMENT == "production"
+            else JWT_SECRET_KEY
+        )
+    )
     JWT_ALGORITHM: str = "HS256"
 
     # Thời hạn phiên web phụ huynh chuẩn F5: tối đa 12 giờ (720 phút)

@@ -24,6 +24,7 @@ _ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _ROOT_DIR not in sys.path:
     sys.path.insert(0, _ROOT_DIR)
 
+from core.config import settings
 from core.database import get_db
 from core.rate_limit import check_rate_limit
 from core.security import (
@@ -295,6 +296,7 @@ def verify_enrollment_code_endpoint(
         "agent_token": access_token,
         "access_token": access_token,
         "refresh_token": refresh_token,
+        "policy_hmac_secret": settings.POLICY_HMAC_SECRET,
         "expires_in": AGENT_ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         "access_token_expires_at": access_expires_at.isoformat(),
     }

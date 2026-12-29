@@ -117,10 +117,14 @@ def enroll_device(
 
     raw_access = str(data.get("access_token") or data["agent_token"])
     raw_refresh = str(data.get("refresh_token") or "")
+    raw_hmac = str(data.get("policy_hmac_secret") or "")
 
     encrypted_access = encrypt_sensitive_value(raw_access, key_dir=key_dir)
     encrypted_refresh = (
         encrypt_sensitive_value(raw_refresh, key_dir=key_dir) if raw_refresh else None
+    )
+    encrypted_hmac = (
+        encrypt_sensitive_value(raw_hmac, key_dir=key_dir) if raw_hmac else None
     )
 
     # Sao chép chứng chỉ ghim cho mạng LAN; riêng tên miền HTTPS công khai lưu `"system"` để dùng CA hệ thống.
@@ -146,6 +150,7 @@ def enroll_device(
         "device_fingerprint": fingerprint,
         "agent_token": encrypted_access,
         "refresh_token": encrypted_refresh,
+        "policy_hmac_secret": encrypted_hmac,
         "access_token_expires_at": data.get("access_token_expires_at"),
         "encryption": "AES-256-GCM+DPAPI" if os.name == "nt" else "AES-256-GCM",
         "ca_cert_path": persisted_cert_path,

@@ -45,7 +45,7 @@ from service.local_cache import LocalCacheDB
 from service.network_guard import WindowsDNSGuard
 from service.policy_enforcer import PolicyEnforcer
 from service.screentime_counter import ScreenTimeCounter
-from service.sync_client import AgentSyncClient
+from service.sync_client import AgentSyncClient, decrypt_sensitive_value
 
 try:
     from shared.constants import (
@@ -280,7 +280,15 @@ class OGKServiceRunner:
         )
 
         # 5. Bộ não PolicyEnforcer (sẽ gắn `ipc_server` và `sync_client` ngay sau khi khởi tạo)
-        hmac_secret = self.agent_config.get("policy_hmac_secret") if self.agent_config else None
+        raw_hmac_secret = self.agent_config.get("policy_hmac_secret") if self.agent_config else None
+        hmac_secret = (
+            decrypt_sensitive_value(
+                str(raw_hmac_secret),
+                key_dir=os.path.dirname(os.path.abspath(self.config_path)),
+            )
+            if raw_hmac_secret
+            else None
+        ) or None
         self.policy_enforcer = PolicyEnforcer(
             local_cache=self.local_cache,
             screentime_counter=self.counter,

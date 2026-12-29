@@ -1,169 +1,106 @@
 # Hướng Dẫn Cài Đặt & Chạy OpenGuard Kids Trên 2 Máy (Máy Cha & Máy Con)
 
-> **Áp dụng cho bản code mới nhất:** Commit `79bb266` (`origin/main` — đã tích hợp `WindowsDNSGuard --manage-dns` tự động chuyển & khôi phục DNS an toàn).
-> **Yêu cầu trên cả 2 máy:** Windows 10/11 (x64), đã cài **Git** và **Python 3.11+** *(lúc cài Python nhớ tích chọn `Add Python to PATH`)*.
+> **Hỗ trợ đầy đủ 2 chế độ kết nối:**
+> - **Cách 1 (Khuyên dùng — 2 máy ở 2 mạng khác nhau):** Qua máy chủ HTTPS/WSS công cộng trên Render (`https://openguard-kids-server.onrender.com`) — Máy Cha có thể dùng **điện thoại 4G / Laptop mạng A**, Máy Con dùng **Laptop Windows mạng B**, **không cần mở Server trên Máy Cha, không cần copy chứng chỉ**.
+> - **Cách 2 (Dự phòng không có Internet):** 2 laptop bắt chung **1 Hotspot điện thoại** và chạy `OGK-Server` cục bộ trên Máy Cha cổng `8443`.
+>
+> **Yêu cầu trên Máy Con (Windows 10/11 x64):** Đã cài **Git** và **Python 3.11+** *(nhớ tích `Add Python to PATH` lúc cài)*.
 
 ---
 
-## CHUẨN BỊ MẠNG CHUNG CHO 2 MÁY
+## CÁCH 1 (KHUYÊN DÙNG) — CHẠY 2 MÁY Ở 2 MẠNG KHÁC NHAU QUA RENDER CLOUD
 
-- Cho **Máy Cha** và **Máy Con** bắt chung **1 mạng Hotspot** (Hotspot điện thoại hoặc Mobile Hotspot phát từ Laptop Máy Cha).
-- **Không dùng Wi-Fi trường/thư viện trực tiếp** vì mạng trường thường bật *Client Isolation* (chặn 2 laptop kết nối với nhau).
-- **Khóa bí mật dùng chung cho cả 2 máy** *(phải giống hệt từng ký tự để xác minh chữ ký HMAC-SHA256)*:
-  ```text
-  ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit
-  ```
+### Bước 0 — Đánh thức Server Render *(chỉ mất 10–30 giây nếu lâu chưa mở)*
+1. Mở link **https://openguard-kids-server.onrender.com/health** trên trình duyệt để đánh thức gói Free của Render dậy sẵn (`{"status":"ok"}`).
+2. *(Khóa ký chính sách `HMAC-SHA256` đã được tách biệt khỏi `JWT_SECRET_KEY` và **tự động cấp phát + mã hóa DPAPI** ngay lúc ghép đôi mã 8 ký tự — **không cần chỉnh tay biến môi trường trên Render**!)*
 
----
+### Bước 1 — Trên MÁY CHA (Điện thoại 4G hoặc Laptop bất kỳ)
+1. Mở trình duyệt truy cập: **https://openguard-kids-server.onrender.com/login**
+   *(Nếu Server gói Free vừa ngủ sau 15 phút không dùng, chờ ~30 giây ở lần mở đầu là hoạt động mượt lại ngay.)*
+2. Đăng nhập bằng tài khoản demo có sẵn (hoặc bấm **Đăng nhập nhanh Demo**):
+   - Tài khoản: **`phuhuynh_demo`**
+   - Mật khẩu: **`MatKhauAnToan123!`**
+3. Tại trang **Tổng quan**, bấm **Thêm thiết bị** → nhập tên con (VD: `Bé Nam`) → bấm **Tạo mã ghép đôi** → giữ nguyên màn hình thấy **mã 8 ký tự** *(hiệu lực 10 phút)*.
 
-## PHẦN 1 — CÀI ĐẶT & CHẠY TRÊN MÁY CHA (SERVER + WEB QUẢN LÝ)
-
-### Bước 1.1 — Tải code & cài thư viện (chỉ làm 1 lần đầu)
-Mở **PowerShell** tại thư mục bạn muốn đặt dự án (VD: `D:\`) và chạy:
-
-```powershell
-# Nếu chưa có thư mục dự án:
-git clone https://github.com/Minn-269/openguard-kids.git
-cd openguard-kids
-
-# (Nếu đã có thư mục dự án sẵn thì chỉ cần chạy:)
-# git pull origin main
-
-# Tạo môi trường ảo và cài thư viện Server
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r ogk-server/requirements.txt
-```
-
-*(Nếu PowerShell báo lỗi chặn chạy script `.ps1`, chạy 1 lệnh `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` rồi chọn `Y`, sau đó chạy lại `.\.venv\Scripts\Activate.ps1`.)*
-
-### Bước 1.2 — Lấy địa chỉ IP LAN/Hotspot của Máy Cha
-```powershell
-ipconfig
-```
-Tìm dòng **IPv4 Address** của mạng Wi-Fi/Hotspot đang dùng (ví dụ: `172.20.10.3` hoặc `192.168.137.1`). Ghi nhớ IP này để điền vào `$IP_MAY_CHA`.
-
-### Bước 1.3 — Tạo chứng chỉ HTTPS & mở Firewall cổng `8443`
-Mở **PowerShell với quyền Administrator** (chuột phải biểu tượng Windows → *Terminal (Admin)* / *PowerShell (Admin)*), đi tới thư mục `openguard-kids` và chạy:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-$IP_MAY_CHA = "172.20.10.3"   # <-- ĐỔI THÀNH IP THẬT CỦA MÁY CHA TỪ BƯỚC 1.2
-
-# 1. Tạo cặp chứng chỉ certs/server.crt & certs/server.key gắn đúng IP Máy Cha
-python -c "import os, ipaddress, datetime as dt; from cryptography import x509; from cryptography.x509.oid import NameOID; from cryptography.hazmat.primitives import hashes, serialization; from cryptography.hazmat.primitives.asymmetric import rsa; ip='$IP_MAY_CHA'; os.makedirs('certs', exist_ok=True); k=rsa.generate_private_key(65537, 2048); n=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ip)]); now=dt.datetime.now(dt.timezone.utc); c=x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(k.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-dt.timedelta(minutes=5)).not_valid_after(now+dt.timedelta(days=365)).add_extension(x509.SubjectAlternativeName([x509.DNSName('localhost'), x509.IPAddress(ipaddress.IPv4Address('127.0.0.1')), x509.IPAddress(ipaddress.IPv4Address(ip))]), False).sign(k, hashes.SHA256()); open('certs/server.key','wb').write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())); open('certs/server.crt','wb').write(c.public_bytes(serialization.Encoding.PEM)); print('OK: Da tao certs/server.crt cho IP', ip)"
-
-# 2. Mở cổng Firewall TCP 8443 cho mọi mạng (Public & Private)
-New-NetFirewallRule -DisplayName "OpenGuard Kids Server 8443" -Direction Inbound -Protocol TCP -LocalPort 8443 -Profile Any -Action Allow -ErrorAction SilentlyContinue
-```
-
-> **Lưu ý:** Copy file **`certs\server.crt`** vừa tạo gửi sang Máy Con *(chỉ gửi file `.crt`, tuyệt đối không gửi `server.key`)*.
-
-### Bước 1.4 — Chạy `OGK-Server` (giữ cửa sổ này mở suốt quá trình dùng)
-```powershell
-cd ogk-server
-$env:OGK_HOST = "0.0.0.0"
-$env:OGK_PORT = "8443"
-$env:OGK_JWT_SECRET = "ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit"
-python seed.py
-python main.py
-```
-Thấy dòng `Uvicorn running on https://0.0.0.0:8443` là Máy Cha đã sẵn sàng!
-
-### Bước 1.5 — Mở Web Quản lý & lấy mã ghép nối 8 ký tự
-1. Mở Google Chrome trên Máy Cha vào **`https://127.0.0.1:8443/login`** *(lần đầu chọn `Advanced` → `Proceed to 127.0.0.1`)*.
-2. Bấm **Đăng nhập nhanh Demo** (hoặc nhập `phuhuynh_demo` / `MatKhauAnToan123!`).
-3. Bấm **Thêm thiết bị** → nhập tên con & tên máy → bấm **Sinh mã 8 ký tự** (mã có hiệu lực 10 phút).
+### Bước 2 — Trên MÁY CON (Laptop Windows 10/11 ở mạng khác)
+1. **Lần đầu tải code & cài thư viện** *(nếu máy đã có thư mục dự án, chỉ cần chạy `git pull origin main`)*:
+   ```powershell
+   git clone https://github.com/Minn-269/openguard-kids.git
+   cd openguard-kids
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r ogk-agent/requirements.txt
+   ```
+   *(Nếu PowerShell báo chặn script `.ps1`, chạy `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` → chọn `Y`, rồi kích hoạt lại `.venv`.)*
+2. **Tắt Secure DNS trên Chrome** *(để Chrome dùng Local DNS Proxy `127.0.0.1:53` khi test chặn web)*:
+   - Vào `chrome://settings/security` → tắt tạm **Use secure DNS** → mở PowerShell chạy `ipconfig /flushdns`.
+3. **Khởi chạy 1 chạm:** Nhấp đúp file **`scripts\chay_may_con.bat`** → chọn **Yes** cấp quyền Administrator.
+4. **Nhập lần lượt 3 thông tin trên màn hình:**
+   - Nếu hỏi có dùng cấu hình cũ không → gõ **`y`** rồi Enter *(để ghép mới)*.
+   - **Link HTTPS hoặc IP Máy Cha:** dán đúng địa chỉ (không thêm dấu `/` cuối):
+     ```text
+     https://openguard-kids-server.onrender.com
+     ```
+     *(Script tự nhận tên miền HTTPS chuẩn CA và dùng `--cert system`, **không cần copy file `server.crt`**.)*
+   - **Mã ghép nối 8 ký tự:** nhập mã vừa tạo trên Máy Cha ở Bước 1.
+   - **Chế độ khóa màn hình:** nhấn **`Enter`** để chạy thật 100% *(hoặc gõ **`d`** để chạy `--dry-run` nếu chưa muốn khóa màn hình Windows khi đang test thử)*.
+5. **Xác nhận kết nối thành công:**
+   - Góc dưới phải thanh tác vụ Máy Con hiện **biểu tượng chiếc khiên Calm Teal** (**NT1**).
+   - Nhấp đúp **`scripts\mo_giao_dien_may_con.bat`** (hoặc bấm vào chiếc khiên) để mở **Trang chủ Máy Con V2** (`home_window.py`).
+   - Trên Máy Cha bấm **F5**, thấy thiết bị `Bé Nam` hiện chấm xanh **Trực tuyến** → mọi lệnh **Khóa máy / +15 phút / Lưu chính sách / Gửi yêu cầu chấm đỏ `#E11D48`** đã thông suốt 2 chiều!
+6. **Cách dừng an toàn (tự khôi phục DNS gốc, không mất mạng):**
+   - Bấm vào cửa sổ PowerShell đang chạy Agent → nhấn **`Ctrl + C`** (hoặc chạy **`scripts\tat_may_con.bat`**). Chờ hiện dòng `WindowsDNSGuard` đã khôi phục DNS gốc rồi mới đóng cửa sổ.
 
 ---
 
-## PHẦN 2 — CÀI ĐẶT & CHẠY TRÊN MÁY CON (OGK-AGENT + TRAY UI)
+## CÁCH 2 (DỰ PHÒNG KHÔNG CẦN INTERNET) — CHẠY 2 MÁY CHUNG 1 HOTSPOT / LAN
 
-### Bước 2.1 — Kiểm tra mạng thông sang Máy Cha
-Mở **PowerShell (Administrator)** trên Máy Con và kiểm tra:
-```powershell
-Test-NetConnection 172.20.10.3 -Port 8443   # <-- Đổi thành IP Máy Cha
-```
-- Bắt buộc thấy **`TcpTestSucceeded : True`** mới đi tiếp.
-- Nếu báo `False`: kiểm tra Máy Con đã bắt đúng Hotspot với Máy Cha chưa, Máy Cha đã mở Firewall cổng `8443` ở Bước 1.3 và đang chạy `main.py` chưa.
+> **Lưu ý:** Cả 2 laptop bắt chung **1 Hotspot điện thoại** (không dùng Wi-Fi thư viện/trường vì hay bật *AP Isolation* chặn 2 máy thấy nhau).
 
-### Bước 2.2 — Tải code, copy chứng chỉ & cài thư viện Agent (chỉ làm 1 lần đầu)
-Trong cửa sổ **PowerShell (Administrator)** trên Máy Con:
-```powershell
-git clone https://github.com/Minn-269/openguard-kids.git
-cd openguard-kids
+### Bước 1 — Trên MÁY CHA (Laptop Windows chạy Server)
+1. Tải code & cài thư viện Server *(chỉ làm 1 lần đầu)*:
+   ```powershell
+   git clone https://github.com/Minn-269/openguard-kids.git
+   cd openguard-kids
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   pip install -r ogk-server/requirements.txt
+   ```
+2. Xem địa chỉ IPv4 của Máy Cha trên mạng Hotspot:
+   ```powershell
+   ipconfig
+   ```
+   *(Ghi lại dòng `IPv4 Address`, ví dụ `172.20.10.2`.)*
+3. Mở **PowerShell (Administrator)**, cấp chứng chỉ HTTPS gắn IP Máy Cha và mở cổng Firewall `8443` *(làm 1 lần mỗi khi đổi IP)*:
+   ```powershell
+   .\.venv\Scripts\Activate.ps1
+   $IP_MAY_CHA = "172.20.10.2"   # <-- ĐỔI THÀNH IP THẬT CỦA MÁY CHA
+   python -c "import os, ipaddress, datetime as dt; from cryptography import x509; from cryptography.x509.oid import NameOID; from cryptography.hazmat.primitives import hashes, serialization; from cryptography.hazmat.primitives.asymmetric import rsa; ip='$IP_MAY_CHA'; os.makedirs('certs', exist_ok=True); k=rsa.generate_private_key(65537, 2048); n=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, ip)]); now=dt.datetime.now(dt.timezone.utc); c=x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(k.public_key()).serial_number(x509.random_serial_number()).not_valid_before(now-dt.timedelta(minutes=5)).not_valid_after(now+dt.timedelta(days=365)).add_extension(x509.SubjectAlternativeName([x509.DNSName('localhost'), x509.IPAddress(ipaddress.IPv4Address('127.0.0.1')), x509.IPAddress(ipaddress.IPv4Address(ip))]), False).sign(k, hashes.SHA256()); open('certs/server.key','wb').write(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption())); open('certs/server.crt','wb').write(c.public_bytes(serialization.Encoding.PEM)); print('OK:', ip)"
+   New-NetFirewallRule -DisplayName "OpenGuard Kids Server 8443" -Direction Inbound -Protocol TCP -LocalPort 8443 -Profile Any -Action Allow -ErrorAction SilentlyContinue
+   ```
+4. Khởi chạy `OGK-Server` *(giữ cửa sổ này mở)*:
+   ```powershell
+   cd ogk-server
+   $env:OGK_HOST = "0.0.0.0"
+   $env:OGK_PORT = "8443"
+   $env:OGK_JWT_SECRET = "ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit"
+   python seed.py
+   python main.py
+   ```
+5. Mở Chrome trên Máy Cha vào **`https://127.0.0.1:8443/login`** → đăng nhập `phuhuynh_demo` → bấm **Thêm thiết bị** lấy **mã ghép đôi 8 ký tự**.
 
-# Tạo môi trường ảo và cài thư viện cho OGK-Agent
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r ogk-agent/requirements.txt
-```
-Sau đó copy file **`server.crt`** từ Máy Cha đặt vào đúng đường dẫn **`openguard-kids\certs\server.crt`** trên Máy Con.
-
-### Bước 2.3 — Ghép nối Máy Con bằng mã 8 ký tự (chỉ làm 1 lần cho mỗi thiết bị)
-```powershell
-cd ogk-agent
-$IP_MAY_CHA = "172.20.10.3"   # <-- Đổi thành IP Máy Cha
-$MA_8_KY_TU = Read-Host "Nhap ma ghep noi 8 ky tu tu Dashboard May Cha"
-
-python installer/enroll_cli.py --server "https://$IP_MAY_CHA`:8443" --code $MA_8_KY_TU --cert ../certs/server.crt
-```
-Thành công sẽ hiện: `Ghép đôi thành công! Device ID = ...` và lưu cấu hình mã hóa AES-256-GCM + DPAPI vào `ogk-agent\agent_data\agent_config.json`.
-
-### Bước 2.4 — Chạy `OGK-Agent` (cửa sổ PowerShell **Administrator** số 1 — giữ mở)
-```powershell
-$env:OGK_POLICY_HMAC_SECRET = "ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit"
-
-# Chạy THẬT 100% (chặn Web tự động qua --manage-dns + chặn App .exe + khóa Windows thật):
-python service/win_service.py debug --manage-dns
-
-# (Hoặc nếu chỉ muốn test chặn Web & App mà CHƯA khóa màn hình Windows, thêm --dry-run:)
-# python service/win_service.py debug --dry-run --manage-dns
-```
-> **Tác dụng của cờ `--manage-dns` (`WindowsDNSGuard`):**
-> - Tự động sao lưu cấu hình DNS gốc của Máy Con.
-> - Tự động trỏ DNS card mạng Wi-Fi/Ethernet sang `127.0.0.1` (Local DNS Proxy cổng `53`).
-> - Tự động làm mới DNS cache mỗi khi Máy Cha bỏ chặn trang web.
-> - **Tự động khôi phục lại DNS gốc khi bạn nhấn `Ctrl + C` hoặc bấm nút `[X]` đóng cửa sổ**, giúp Máy Con không bao giờ bị mất mạng sau khi tắt Agent.
-
-### Bước 2.5 — Bật giao diện Khay hệ thống `Tray UI` (cửa sổ PowerShell **thường** số 2 — **BẮT BUỘC**)
-> Theo nguyên tắc minh bạch **NT1**, nếu `Tray UI` không chạy thì Agent sẽ tạm dừng cưỡng chế giờ và ứng dụng.
-
-Mở **cửa sổ PowerShell thứ 2** (quyền người dùng thường) tại thư mục `openguard-kids` trên Máy Con:
-```powershell
-.\.venv\Scripts\Activate.ps1
-cd ogk-agent
-python tray_ui/main_tray.py
-```
-Lúc này:
-- Góc dưới phải màn hình Máy Con hiện biểu tượng khiên **OpenGuard Kids**.
-- Trên Dashboard **Máy Cha**, thiết bị Máy Con lập tức chuyển sang **Trực tuyến (chấm xanh)**.
-
-### Bước 2.6 — Tắt Secure DNS trên trình duyệt Máy Con (để lọc Web qua `127.0.0.1`)
-- Trên **Google Chrome** của Máy Con: mở `chrome://settings/security` → kéo xuống tắt tạm **Use secure DNS**.
-- Trên **Microsoft Edge** của Máy Con: mở `edge://settings/privacy` → tắt tạm **Use secure DNS**.
+### Bước 2 — Trên MÁY CON (Laptop Windows chung Hotspot)
+1. Nhấp đúp **`scripts\chay_may_con.bat`** → bấm **Yes** cấp quyền Administrator.
+2. Nhập **IP Máy Cha** (VD: `172.20.10.2`) → nhấn **Enter** giữ cổng `8443` *(script sẽ tự tải chứng chỉ công khai `server_from_parent.crt` từ Máy Cha, không cần copy thủ công!)* → nhập **mã 8 ký tự** → nhấn **Enter** chạy thật!
 
 ---
 
-## PHẦN 3 — KIỂM TRA NHANH SAU KHI CHẠY
+## BẢNG XỬ LÝ LỖI NHANH KHI CHẠY 2 MÁY
 
-1. **Test chặn Web:** Trên Máy Cha vào **Chính sách** → đảm bảo có `tiktok.com` trong danh sách chặn → bấm **Lưu**. Trên Máy Con mở `tiktok.com` sẽ **bị chặn thật**; mở `hcmus.edu.vn` hoặc `tongdai111.vn` **luôn mở bình thường (NT6)**.
-2. **Test chặn App:** Trên Máy Cha thêm `notepad.exe` vào *Ứng dụng bị giới hạn* → bấm **Lưu**. Mở Notepad trên Máy Con sẽ tự đóng trong ~2 giây kèm thông báo lý do trên Tray UI.
-3. **Test WebSocket `< 5s`:** Bấm **Thưởng +15 phút** hoặc **Khóa máy ngay** trên Máy Cha → quan sát Máy Con phản hồi gần như tức thì.
-4. **Test Đối thoại NT3 & Minh bạch NT5:** Chuột phải biểu tượng khiên trên Máy Con để **Xin thêm giờ** hoặc mở **Cửa sổ Minh bạch** xem cùng nhật ký thay đổi với Máy Cha.
-
----
-
-## PHẦN 4 — LỆNH KHÔI PHỤC DNS DỰ PHÒNG & XỬ LÝ LỖI NHANH
-
-- **Tắt an toàn khi xong việc:** Bấm **`Ctrl + C`** ở cửa sổ `win_service.py` trên Máy Con (`WindowsDNSGuard` sẽ tự trả lại DNS gốc), sau đó tắt Tray UI và Server.
-- **Lệnh dự phòng nếu Máy Con bị sập nguồn đột ngột khiến chưa kịp trả DNS** (chạy PowerShell **Administrator** trên Máy Con):
-  ```powershell
-  Set-DnsClientServerAddress -InterfaceAlias "Wi-Fi" -ResetServerAddresses
-  ipconfig /flushdns
-  ```
-- **Các lỗi thường gặp:**
-  - *Báo sai chữ ký HMAC:* Kiểm tra `OGK_JWT_SECRET` (Máy Cha) và `OGK_POLICY_HMAC_SECRET` (Máy Con) đã đặt giống hệt nhau chưa.
-  - *Agent chạy nhưng không chặn Notepad:* Kiểm tra đã mở cửa sổ thứ 2 chạy `python tray_ui/main_tray.py` chưa (nguyên tắc NT1).
-  - *DNS Proxy báo lùi sang cổng `5353`:* Bạn đang chạy `win_service.py` ở PowerShell thường — hãy đóng và mở lại bằng **Run as Administrator**.
-  - *Chrome vẫn vào được trang bị chặn dù `nslookup tiktok.com 127.0.0.1` trả `0.0.0.0`:* Tắt *Use secure DNS* trong Chrome, mở `chrome://net-internals/#dns` bấm **Clear host cache**, rồi chạy `ipconfig /flushdns`.
+| Hiện tượng | Nguyên nhân | Cách khắc phục nhanh |
+| :--- | :--- | :--- |
+| Máy Con báo *Không kết nối được tới Server* | Chưa đánh thức Render hoặc LAN chặn Firewall cổng 8443 | Render: mở `.../health` trên trình duyệt trước. LAN: kiểm tra cả 2 máy chung Hotspot & đã chạy `New-NetFirewallRule` cổng 8443. |
+| Máy Con báo *PolicyEnforcer từ chối chính sách mới (HMAC)* | Biến `OGK_JWT_SECRET` trên Server khác `OGK_POLICY_HMAC_SECRET` trên Máy Con | Đảm bảo cả 2 đầu đều dùng chung `ogk_lab_demo_shared_hmac_secret_2026_secure_key_384bit` (xem Bước 0). |
+| Đã chặn `tiktok.com` nhưng Chrome vẫn vào được | Chrome bật *Use secure DNS* hoặc còn cache IP cũ | Tắt *Use secure DNS* trong `chrome://settings/security`, mở Tab ẩn danh và chạy `ipconfig /flushdns`. |
+| Mở `chay_may_con.bat` bị lỗi cổng `53` đã có tiến trình chiếm | Có phần mềm DNS/VPN khác đang chiếm UDP 53 | Tắt tạm VPN/WARP/AdGuard trên Máy Con rồi chạy lại `chay_may_con.bat`. |
+| Lỡ đóng đột ngột cửa sổ Agent khiến máy không vào được web | Card mạng còn giữ DNS `127.0.0.1` | Chạy **`scripts\tat_may_con.bat`** (hoặc chạy lại `chay_may_con.bat` rồi bấm `Ctrl+C`) để `WindowsDNSGuard` khôi phục DNS tự động. |

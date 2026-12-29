@@ -44,12 +44,12 @@ class PolicyUpdateRequest(PolicyPayload):
 
 
 def sign_policy_payload(policy_dict: dict[str, Any], secret_key: str | None = None) -> str:
-    """Ký bằng khóa của Server nếu bên gọi không cung cấp khóa riêng."""
-    return sign_policy(policy_dict, settings.JWT_SECRET_KEY if secret_key is None else secret_key)
+    """Ký bằng khóa HMAC chính sách của Server nếu bên gọi không cung cấp khóa riêng."""
+    return sign_policy(policy_dict, settings.POLICY_HMAC_SECRET if secret_key is None else secret_key)
 
 
 def verify_policy_signature(policy_dict: dict[str, Any], secret_key: str | None = None) -> bool:
-    return verify_policy(policy_dict, settings.JWT_SECRET_KEY if secret_key is None else secret_key)
+    return verify_policy(policy_dict, settings.POLICY_HMAC_SECRET if secret_key is None else secret_key)
 
 
 def _clean_string_list(items: list[str] | None, strip_dots: bool = False) -> list[str]:
